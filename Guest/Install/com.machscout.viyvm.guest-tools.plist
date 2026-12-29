@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>com.machscout.viyvm.guest-tools</string>
+	<key>ProgramArguments</key><array><string>/Applications/ViyGuestTools.app/Contents/MacOS/ViyGuestTools</string></array>
+	<key>AssociatedBundleIdentifiers</key><array><string>com.machscout.viyvm.guest-tools</string></array>
+	<key>LimitLoadToSessionType</key><string>Aqua</string>
+	<key>ProcessType</key><string>Interactive</string>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>ThrottleInterval</key><integer>2</integer>
+	<key>StandardErrorPath</key><string>/tmp/com.machscout.viyvm.guest-tools.log</string>
+</dict>
+</plist>

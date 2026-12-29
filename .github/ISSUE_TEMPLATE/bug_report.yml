@@ -1,0 +1,27 @@
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version of ViyVM
+      description: "`viy --version`, or ViyVM → About ViyVM"
+    validations: { required: true }
+  - type: input
+    id: systems
+    attributes:
+      label: macOS on the Mac and in the VM
+      placeholder: "27.3 on an M3, 15.6.1 in the VM"
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. The text of the error helps most.
+    validations: { required: true }
+  - type: textarea
+    id: more
+    attributes:
+      label: Log and pictures
+      description: "`viy events <vm>`, or `run.log` from the folder of the VM. Look through them first: they may hold private names."

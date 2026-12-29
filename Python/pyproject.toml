@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "viytest"
+description = "UI tests of macOS applications in virtual machines of ViyVM, with pytest"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["pytest>=7.0"]
+dynamic = ["version"]
+license = { text = "MIT" }
+classifiers = ["Framework :: Pytest", "Operating System :: MacOS", "Programming Language :: Python :: 3", "Typing :: Typed"]
+
+[project.urls]
+Source = "https://github.com/MachScout/ViyVM"
+
+[project.entry-points.pytest11]
+viytest = "viytest.plugin"
+
+[tool.setuptools]
+packages = ["viytest"]
+
+[tool.setuptools.package-data]
+viytest = ["py.typed"]
+
+[tool.setuptools.dynamic]
+version = { attr = "viytest._version.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-p pytester"

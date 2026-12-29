@@ -1,0 +1,23 @@
+{"screens": [
+  {"name": "license, once more", "dialog": true, "see": ["I have read and agree"], "do": [{"click": "Agree"}]},
+  {"name": "no Apple ID, sure", "dialog": true, "see": ["sure you want to skip"], "do": [{"click": "Skip"}]},
+  {"name": "no location, sure", "dialog": true, "see": ["sure you don't want to", "Don't Use"], "do": [{"click": "Don't Use"}]},
+  {"name": "language", "see": ["English (UK)", "English (Australia)"], "do": [{"click": "English"}, {"wait": 0.5}, {"key": "return"}]},
+  {"name": "country", "see": ["Select Your Country"], "do": [{"type": "united states"}, {"wait": 1.2}, {"click": "Continue"}]},
+  {"name": "keyboard and languages", "see": ["Written and Spoken Languages"], "do": [{"click": "Continue"}]},
+  {"name": "accessibility", "see": ["Accessibility", "Vision", "Hearing"], "do": [{"click": "Not Now"}]},
+  {"name": "data and privacy", "see": ["Data & Privacy", "Continue"], "do": [{"click": "Continue"}]},
+  {"name": "migration", "see": ["Migration Assistant"], "do": [{"click": "Not Now"}]},
+  {"name": "Apple ID", "see": ["Sign In with Your Apple ID"], "unless": ["want to skip"], "do": [{"clickAt": [-340, 271]}]},
+  {"name": "license", "see": ["Terms and Conditions", "Agree"], "do": [{"click": "Agree"}]},
+  {"name": "creating the user", "see": ["Creating account"], "patience": 240, "do": []},
+  {"name": "user", "see": ["Create a Computer Account", "Continue"], "do": [
+    {"clickAt": [-22, -93]}, {"wait": 0.4}, {"key": "cmd+a"}, {"account": "fullName"}, {"key": "tab"}, {"wait": 0.6}, {"key": "cmd+a"}, {"account": "user"},
+    {"clickAt": [-62, -9]}, {"wait": 0.4}, {"account": "password"}, {"clickAt": [98, -9]}, {"wait": 0.4}, {"account": "password"}, {"wait": 0.4}, {"click": "Continue"}, {"wait": 2}]},
+  {"name": "location", "see": ["Enable Location Services", "Continue"], "do": [{"click": "Continue"}]},
+  {"name": "time zone", "see": ["Select Your Time Zone", "Continue"], "do": [{"click": "Continue"}]},
+  {"name": "analytics", "see": ["Analytics", "Share", "Continue"], "do": [{"uncheck": "Share Mac Analytics"}, {"click": "Continue"}]},
+  {"name": "screen time", "see": ["Screen Time", "Continue"], "do": [{"clickAt": [-340, 271]}]},
+  {"name": "look", "see": ["Choose Your Look", "Continue"], "do": [{"click": "Continue"}]},
+  {"name": "hello", "moves": true, "textIn": [0.4, 0.87, 0.2, 0.06], "patience": 120, "do": [{"clickAt": [0, 282]}, {"wait": 2}]}
+]}

@@ -1,0 +1,22 @@
+#!/bin/bash
+# Keeps the public repository to master and version tags, and checks what goes to master anywhere.
+# Turned on once for each clone: git config core.hooksPath .githooks
+set -euo pipefail
+url=$2 check=0
+public() { [[ "$url" =~ MachScout/ViyVM(\.git)?/?$ ]]; }
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if public; then
+    case "$remote_ref" in
+      refs/heads/master)
+        [ "$local_sha" != 0000000000000000000000000000000000000000 ] || { echo "pre-push: master of the public repository is not deleted" >&2; exit 1; } ;;
+      refs/tags/*)
+        [[ "${remote_ref#refs/tags/}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "pre-push: only version tags go to the public repository, not ${remote_ref#refs/tags/}" >&2; exit 1; } ;;
+      *) echo "pre-push: only master and version tags go to the public repository, not $remote_ref" >&2; exit 1 ;;
+    esac
+    # Both are commits of the private master.
+    git merge-base --is-ancestor "$local_sha^{commit}" refs/remotes/origin/master || { echo "pre-push: $local_ref is not on master of the private repository" >&2; exit 1; }
+    check=1
+  fi
+  [ "$remote_ref" != refs/heads/master ] || check=1
+done
+[ $check = 0 ] || "$(git rev-parse --show-toplevel)/scripts/check-repo.py"

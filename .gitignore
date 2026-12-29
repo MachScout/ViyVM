@@ -1,0 +1,14 @@
+.build/
+build/
+.DS_Store
+*.xcodeproj
+.swiftpm/
+*.log
+__pycache__/
+.pytest_cache/
+*.egg-info/
+credentials*.json
+*.ipsw
+.claude/worktrees/
+.claude/settings.local.json
+CLAUDE.local.md

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>com.machscout.viyvm.guest-daemon</string>
+	<key>ProgramArguments</key><array><string>/usr/local/libexec/viy-guest-daemon</string></array>
+	<key>AssociatedBundleIdentifiers</key><array><string>com.machscout.viyvm.guest-tools</string></array>
+	<key>MachServices</key><dict><key>com.machscout.viyvm.guest-link</key><true/></dict>
+	<key>ProcessType</key><string>Interactive</string>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>ThrottleInterval</key><integer>2</integer>
+	<key>StandardErrorPath</key><string>/var/log/viy-guest-daemon.log</string>
+</dict>
+</plist>
