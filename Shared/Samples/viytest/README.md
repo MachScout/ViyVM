@@ -3,7 +3,7 @@
 Both libraries look for elements themselves, so the same rules are written in Swift and in Python. These files keep them alike:
 
 - `cases.json`: what is on the screen, and what a test does with it. Also pairs of texts, lines of the report, and trees of elements
-  that nobody would design, with labels, menus and windows in every place, and conditions, languages and changes of the system.
+  that nobody would design, with labels, menus and windows in every place, and conditions, languages, changes of the system and results of commands.
 - `answers.json`: what comes of it, one line each. ViyTest writes this file, nobody else.
 - `questions.json`: what `viytest` asks the hidden command `viy test-machine ask`, with its answers. There ViyCore answers, with the code that
   ViyTest uses too: about versions of an application, updates, and expectations of the system.

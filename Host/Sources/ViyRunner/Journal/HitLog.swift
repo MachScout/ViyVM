@@ -35,7 +35,7 @@ import ViyProtocol
         case .drag(let x, let y, let toX, let toY): points = [(x, y, nil), (toX, toY, true)]
         // Where the keys of this request go. After a click in it that is known.
         case .key where n == 1: return await focus(n, source)
-        case .type, .paste: if !clicked { await focus(n, source) }; return
+        case .type, .secret, .paste: if !clicked { await focus(n, source) }; return
         default: return
         }
         await add(n, source) { source in

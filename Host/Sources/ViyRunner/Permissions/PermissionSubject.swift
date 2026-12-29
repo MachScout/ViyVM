@@ -18,14 +18,18 @@ struct PermissionSubject: Equatable {
     private struct Found: Decodable { var name, path: String; var inside: [String]; var isExtension: Bool; var twins: [String]? }
     private static let ending = ".systemextension"
     /// An extension is no application, so macOS does not find it by its identifier; the application around it is looked for.
-    private static let script = """
+    /// For tests: after the identifier the path of its application and the folders to look in, so that nothing hangs on what this Mac knows.
+    static let script = """
     ObjC.import("AppKit");
     function run(a) {
       const files = $.NSFileManager.defaultManager, place = "/Contents/Library/SystemExtensions";
       const list = p => { const l = files.contentsOfDirectoryAtPathError(p, $()); return l.isNil() ? [] : ObjC.deepUnwrap(l); };
-      const dirs = ["/Applications", files.homeDirectoryForCurrentUser.path.js + "/Applications"], shown = p => files.displayNameAtPath(p).js;
-      const twins = path => dirs.flatMap(d => list(d).filter(n => n.endsWith(".app")).map(n => d + "/" + n)).filter(p => p != path && shown(p) == shown(path));
+      const dirs = a.length > 1 ? a.slice(2) : ["/Applications", files.homeDirectoryForCurrentUser.path.js + "/Applications"], shown = p => files.displayNameAtPath(p).js;
+      // Safari in /Applications is a link to the one on a volume of its own (Cryptex), and macOS names the place there: one application.
+      const real = p => $(p).stringByResolvingSymlinksInPath.js;
+      const twins = path => dirs.flatMap(d => list(d).filter(n => n.endsWith(".app")).map(n => d + "/" + n)).filter(p => real(p) != real(path) && shown(p) == shown(path));
       const told = (path, own) => JSON.stringify({ twins: twins(path), name: files.displayNameAtPath(path).js, path: path, inside: list(path + place).filter(n => n.endsWith("\(ending)")), isExtension: own });
+      if (a.length > 1) return told(a[1], false);
       const u = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier(a[0]);
       if (!u.isNil() && !u.path.js.endsWith("\(ending)")) return told(u.path.js, false);
       for (const dir of dirs)
@@ -54,6 +58,6 @@ struct PermissionSubject: Equatable {
             for n in known + [id, id + ending] where !n.isEmpty && !names.contains(n) { names.append(n) }
             return .init(id: id, names: names, path: "\(f.path)/Contents/Library/SystemExtensions/\(id)\(ending)", app: app, extensions: [id], isExtension: true)
         }
-        throw ViyError(.badRequest, "There is no application or system extension \(id) in the VM.", hint: "Install it first, into /Applications.")
+        throw ViyError(.badRequest, "There is no application or system extension \(id) in the VM.", hint: "Install it first. What is not in /Applications is known to macOS after it was opened once.")
     }
 }

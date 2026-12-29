@@ -22,6 +22,11 @@ import ViyProtocol
         #expect(!machine(.guestReady).asksBeforeStop)
     }
 
+    @Test func aPausedMachineStillHasItsPlace() { Speech.test(in: .en) {
+        let m = machine(.paused)
+        #expect(m.main == .resume && m.runs && !m.isStill && m.canStop && m.asksBeforeStop && m.stateText == "Paused")
+    } }
+
     @Test func aSavedMachineGoesOn() {
         #expect(machine(.saved).main == .start && machine(.saved).isStill && !machine(.saved).canStop && machine(.saving).runs && machine(.saving).main == .none)
         let m = Machine(VMSummary(name: "x", kind: "vm", state: "saved", savedAt: Date()))
@@ -111,7 +116,8 @@ import ViyProtocol
         func can(_ m: Machine, others: [Machine] = [], builds: [BuildItem] = []) -> Set<Desk.Action> {
             let d = Desk(Machines(list: [m] + others, images: [], builds: builds)); return Set(Desk.Action.allCases.filter { d.can($0, m) })
         }
-        #expect(can(on) == [.show, .stop, .save, .info, .configure, .network, .rules, .tools, .update, .events])
+        #expect(can(on) == [.show, .pause, .stop, .save, .info, .configure, .network, .rules, .tools, .update, .events])
+        #expect(can(machine(.paused)) == [.show, .resume, .stop, .save, .info, .configure, .network, .rules, .events])
         var updating = machine(.running); #expect(!can(updating).contains(.update)); updating.updating = true
         #expect(can(updating).contains(.update) && Speech.test(in: .en) { updating.stateText } == "Updating macOS…")
         #expect(can(off) == [.start, .info, .configure, .network, .rules, .tools, .copy, .move, .makeImage, .delete])

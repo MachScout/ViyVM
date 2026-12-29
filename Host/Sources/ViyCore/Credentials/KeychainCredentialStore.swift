@@ -8,10 +8,15 @@ import ViyProtocol
 public struct KeychainCredentialStore: CredentialStore {
     private let service: String
     /// What a person allowed stands in the description too, where it can be read without the value.
-    private static let plain = "ViyVM account", anyField = ", any field", unchecked = ", unchecked"
-    static func description(_ c: Credential) -> String { plain + (c.allowVisible ? anyField : "") + (c.allowUnchecked ? unchecked : "") }
+    private static let plain = "ViyVM account", anyField = "any field", unchecked = "unchecked", confirm = "confirmed", fields = "visible: ", apps = "apps: ", sites = "sites: "
+    static func description(_ c: Credential) -> String {
+        ([plain] + [c.allowVisible ? anyField : nil, c.allowUnchecked ? unchecked : nil, c.confirm ? confirm : nil].compactMap { $0 }
+            + [(fields, c.visibleFields.sorted()), (apps, c.binding.apps), (sites, c.binding.sites)].filter { !$0.1.isEmpty }.map { $0 + $1.joined(separator: " ") }).joined(separator: ", ")
+    }
     static func summary(_ account: String, _ fields: [String], _ description: String?) -> CredentialSummary {
-        CredentialSummary(account: account, fields: fields, allowVisible: description?.contains(anyField), allowUnchecked: description?.contains(unchecked))
+        let parts = description?.components(separatedBy: ", ")
+        func list(_ start: String) -> [String] { parts?.first { $0.hasPrefix(start) }?.dropFirst(start.count).split(separator: " ").map(String.init) ?? [] }
+        return CredentialSummary(account: account, fields: fields, allowVisible: parts?.contains(anyField), allowUnchecked: parts?.contains(unchecked), visibleFields: list(Self.fields), apps: list(apps), sites: list(sites), confirm: parts?.contains(confirm) == true)
     }
     private let timeout: Double
     private let signed: @Sendable () -> Bool

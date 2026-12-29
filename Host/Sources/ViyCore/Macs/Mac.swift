@@ -79,7 +79,7 @@ public struct MacLook: Codable, Sendable {
         _ = try home.open(.vms, vm)
         (state, error) = home.state(vm)
         socket = state.isOff ? nil : try home.socketURL(vm).path
-        self.note = note ? AccountNote.text(vm, home) : nil
+        self.note = note ? AccountNote.once(vm, home) : nil
     }
 }
 

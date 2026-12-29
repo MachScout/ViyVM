@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key><string>com.machscout.viyvm.guest-daemon</string>
-	<key>ProgramArguments</key><array><string>/usr/local/libexec/viy-guest-daemon</string></array>
+	<key>ProgramArguments</key><array><string>/usr/local/libexec/ViyGuestTools.app/Contents/Resources/viy-guest-daemon</string></array>
 	<key>AssociatedBundleIdentifiers</key><array><string>com.machscout.viyvm.guest-tools</string></array>
 	<key>MachServices</key><dict><key>com.machscout.viyvm.guest-link</key><true/></dict>
 	<key>ProcessType</key><string>Interactive</string>

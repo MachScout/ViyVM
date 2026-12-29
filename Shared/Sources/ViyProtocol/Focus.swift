@@ -24,15 +24,21 @@ public struct FocusInfo: Codable, Equatable, Sendable {
     public var token: String
     /// Whether the focus is on the element that was asked about.
     public var onRef: Bool?
-    public init(accessibility: Bool, loginScreen: Bool = false, app: AppInfo? = nil, secureOwner: AppInfo? = nil, field: Field? = nil, token: String, onRef: Bool? = nil) {
+    /// From where the web page with the field comes, as `WebOrigin` tells it. Of a frame in a page it is that of the frame, for the frame reads what is typed.
+    /// Only when it was asked for. Empty when there is a page, or may be one, and its address can't be read; nil when there is none.
+    /// Older guest tools never tell it.
+    public var page: String?
+    public init(accessibility: Bool, loginScreen: Bool = false, app: AppInfo? = nil, secureOwner: AppInfo? = nil, field: Field? = nil, token: String, onRef: Bool? = nil, page: String? = nil) {
         self.accessibility = accessibility; self.loginScreen = loginScreen; self.app = app; self.secureInput = secureOwner != nil; self.secureOwner = secureOwner
-        self.field = field; self.token = token; self.onRef = onRef
+        self.field = field; self.token = token; self.onRef = onRef; self.page = page
     }
 }
 
 public struct FocusRequest: Codable, Sendable {
     public var ref: String?
-    public init(ref: String? = nil) { self.ref = ref }
+    /// Also from where the page comes. That takes a look at everything around the field, too much before each key.
+    public var page: Bool?
+    public init(ref: String? = nil, page: Bool? = nil) { self.ref = ref; self.page = page }
 }
 
 public struct TypeCredentialRequest: Codable, Sendable {

@@ -145,6 +145,13 @@ struct Element: AXNode, @unchecked Sendable {
 
     func related(_ attribute: String) throws -> Element? { try element(attribute) }
 
+    func pageAddress() throws -> String? {
+        try Self.pageAddress(role: read(kAXRoleAttribute) as? String) {
+            guard let v = try read(kAXURLAttribute), CFGetTypeID(v) == CFURLGetTypeID() else { return nil }
+            return (v as! URL).absoluteString
+        }
+    }
+
     /// As from a mouse, so it goes to the window that lies on top there, which has to be one of this application.
     func wheel(at p: (x: Double, y: Double), by d: (x: Double, y: Double)) throws -> Bool {
         guard let top = Windows.map().first(where: { $0.overlay != true && p.x >= $0.frame.x && p.y >= $0.frame.y && p.x < $0.frame.maxX && p.y < $0.frame.maxY }), top.app.pid == pid,

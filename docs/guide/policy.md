@@ -7,6 +7,8 @@ You say what an agent may do in a VM, and for some things ViyVM asks you first.
 > shell on this Mac, as most coding agents do, can run `viy`, which has no rules, call itself something else, change the file with the
 > rules, answer a question by itself, or read your files without ViyVM. For untrusted work use a Mac or a user account without anything of
 > yours.
+>
+> One thing holds for all of them: an account with `--confirm`. See [accounts](accounts.md#where-an-account-may-go).
 
 ```bash
 viy policy demo                                                       # show
@@ -20,7 +22,7 @@ In ViyVM.app: *Rules for Agents…* in the menu of a machine, and *Settings › 
 ## The rules
 
 Each is `allow`, `ask` or `deny`, and is set with an option of its name, such as `--delete ask`. What was never set is allowed, as without
-rules. A change holds at once, also while the VM runs.
+rules; only `builds` is asked then. A change holds at once, also while the VM runs.
 
 | Rule | What it is about |
 |---|---|
@@ -28,11 +30,12 @@ rules. A change holds at once, also while the VM runs.
 | `commands` | Commands as the user of the VM |
 | `root` | Commands as root; never freer than `commands` |
 | `files` | Files of this Mac: copies to and from the VM, films, pictures and records of packets with a path. With folders: allowed there, the rule is for all others |
+| `builds` | Building an [Xcode project](xcode.md), which runs its scripts on this Mac with your rights. `ask` without a rule. Folders of `files` don't count here: who may write into a project could put a script there |
 | `accounts` | Typing the values of [accounts](accounts.md). `--accounts deny --accounts mail=ask` gives one account a rule of its own |
 | `network` | Starting with [network control](network.md), changing it, recording packets |
 | `permissions` | [Permissions](permissions.md) of macOS for applications in the VM. ViyVM types the password of the VM's user for them, so the rule of the account `macos` counts too |
 | `system` | Updates, settings and guest tools of the VM, and everything that has no rule of its own. To install an update the rule of the account `macos` counts too |
-| `power` | Starting, stopping, saving |
+| `power` | Starting, pausing, stopping, saving |
 | `delete` | Deleting the VM, or its saved state with a fresh start |
 | `make` | Making VMs. Only with `--new-vms` |
 
@@ -40,8 +43,8 @@ Looking is always allowed: state, pictures, elements, events, the network log.
 
 | Preset | |
 |---|---|
-| `open` | Everything is allowed. This is how it is without rules |
-| `careful` | Asks before `root`, `files`, `accounts`, `permissions`, `system` and `delete` |
+| `open` | Everything is allowed, builds are asked. This is how it is without rules |
+| `careful` | Asks before `root`, `files`, `builds`, `accounts`, `permissions`, `system` and `delete` |
 | `looking` | Nothing but looking |
 
 `viy policy` replaces the whole rule of each kind that you name and leaves the others. When a change allows more, it asks for Touch ID or
@@ -54,9 +57,14 @@ the whole command or path. When the text is longer than the window, you can allo
 never takes the keyboard. The main window of ViyVM.app shows the question too; the first answer counts.
 
 - **Once**: only this.
-- **Until the machine stops**, **always for this machine**: for a file only the same path and the same use, for an account only this one, for
-  everything else the whole kind, for example every command. The window says so. `viy policy <vm>` and *Rules for Agents…* show these answers;
+- **Until the machine stops**, **always for this machine**: for a file only the same path and the same use, for a project only this one, for an
+  account only this one in the same application and, in Safari, on the same site; for everything else the whole kind, for example every
+  command. The window says so. `viy policy <vm>` and *Rules for Agents…* show these answers;
   there, or with `--forget-answers`, you take them back. A new rule also ends the answers that were about its kind.
+- For an account ViyVM looks at the field first, which gives it the focus. A wrong field or site is refused at once, and you are not
+  asked. The question names the field, the application and the site; the name of a field is chosen by the page. After your answer
+  all of it is looked at again: when the focus has moved meanwhile, also to another field of the same page, nothing is typed. When the application or the site can't be told, as in another browser or in a VM without
+  guest tools, there is only *Once*. Answers for an account from ViyVM 0.1.0 named no place and are asked again.
 - **While this agent works**: for starting and stopping, and for making VMs. It ends with the agent, or when you change a rule of this VM.
 - **Don't allow**: the agent is told, and exactly the same is not asked again in this run, unless you change the rules.
 

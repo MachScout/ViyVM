@@ -59,6 +59,23 @@ For a machine without network control the window says how to get it.
 Rules hold until the VM is switched off. A saved VM keeps them; a copy of it keeps the control but not the rules. Control can't be
 switched on in a running VM: macOS there loses its network. A VM that should always have it gets `viy set demo --network control`.
 
+## The address of a VM
+
+```bash
+viy ip demo --wait 60
+```
+
+It prints only the IPv4 address, so a script can take it as it is. `viy state` has it too, with `--json` as `ip`, and agents see it in
+`vm_state`. It works with and without network control.
+
+- The guest tools know the address. While they don't answer, and in a VM without them, it is the one that this Mac has given the VM since its
+  start. That is said on standard error; with `--json` `source` is `leases` instead of `guest_tools`, in the state `ipSource`.
+- When nobody knows it, the answer is the error `address_unknown`, never an old address. With `--wait` it is asked for again until it is there,
+  for at most 600 seconds. After a saved state goes on that takes until the network is back.
+- The network of the VMs is inside of their Mac. From there the VM answers, as long as a program in it listens and its firewall lets it. Other
+  computers don't reach it, so the address from `viy ip demo --mac studio` is of use only on that Mac.
+- Rules of [network control](#the-network-of-a-vm) also hold for what this Mac sends to the VM.
+
 ## What it can't do
 
 - The contents of HTTPS are not seen. An HTTPS server at a replaced address needs a certificate that the VM trusts.

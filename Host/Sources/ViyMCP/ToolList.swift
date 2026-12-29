@@ -15,7 +15,7 @@ enum ToolList {
     - Don't pause with ms after an action. {"action":"wait","for":{"kind":"still"}} ends when the screen is at rest; put it last, before a vm_screenshot. \
     When you know what has to come, wait for that: {"action":"wait","for":{"kind":"window","app":"TextEdit"}}. \
     The same instead of sleep in vm_exec, when something has to show up on the screen.
-    - Paste a text that is long or not English: {"action":"paste","text":"…"}. type is slow and knows only the US keyboard.
+    - Paste a text that is long or not English: {"action":"paste","text":"…"}. type is slow, has only the characters of the keyboard layout in the VM, and macOS may correct what it types, such as the first letter.
     - Run a command that takes long, or goes on, with vm_exec background true, never with nohup or &. Then wait for its end, or for a text in its output, instead of sleep: \
     {"action":"wait","for":{"kind":"command","id":"c1-k7mq","text":"Listening"}}; vm_wait_for takes the same and waits up to 600 s.
     A small vm_screenshot is the cheapest look at the whole screen; vm_elements gives exact names, values and refs. \
@@ -46,7 +46,7 @@ enum ToolList {
         "direction": Schema.one(["up", "down", "left", "right"], "scroll: what comes into view; down shows what is below"),
         "amount": Schema.integer("scroll: steps, 5 without it"),
         "keys": Schema.string("key: for example return, escape, cmd+s, cmd+shift+a"),
-        "text": Schema.string("type: text of the US keyboard, 20 characters a second; a line break presses Return. paste: any text at once, with Cmd+V, and the pasteboard gets back what it held; a line break pasted into Terminal may wait for key return"),
+        "text": Schema.string("type: characters of the keyboard layout that is active in the VM, 20 a second. macOS may correct them, such as the first letter; vm_conditions with textCorrections false stops that; a line break presses Return. paste: any text at once, with Cmd+V, and the pasteboard gets back what it held; a line break pasted into Terminal may wait for key return"),
         "path": Schema.string("choose_file: whole path in the VM, may start with ~/. Gives it to the open or save panel that is on the screen, or comes in ms, and confirms. Needs Accessibility"),
         "for": condition("wait: until this is so, the same as in vm_wait_for. If it does not come in ms, 10000 without it, the actions after it are not done and the answer is an error with what is there. still never fails: after ms, 5000 without it, it goes on and says so"),
         "ms": Schema.integer("wait: milliseconds, for when only time will do; with for or element the most it may take"),
@@ -83,13 +83,17 @@ enum ToolList {
             "vm": vm, "wait": Schema.bool("False: return as soon as the VM runs, for images without guest tools"),
             "network": Schema.bool("Take its network under control, for vm_network, vm_network_log and vm_network_capture. Without it the VM has the plain network of this Mac"),
             "fresh": Schema.bool("Forget the saved state and boot; what was open and not saved in it is lost"),
+            "recovery": Schema.bool("Start macOS Recovery instead of macOS, and wait for its screen. There are no guest tools in it: use vm_screenshot, vm_input by coordinates and waits for a text. The start after it is a usual one"),
         ], required: ["vm"]), annotations: [.nonDestructive]),
+        Tool(name: "vm_pause", description: "Holds a running VM where it is, or lets a paused one go on and puts its clock right. Everything in it stands still, and what needs it fails with vm_paused. It keeps its memory and its place among the two that may run; to free both use vm_stop with save.", inputSchema: Schema.object([
+            "vm": vm, "action": Schema.one(["pause", "resume"], "What to do"),
+        ], required: ["vm", "action"]), annotations: [.nonDestructive]),
         Tool(name: "vm_stop", description: "Shuts a VM down. An application with unsaved work can hold this up.", inputSchema: Schema.object([
             "vm": vm, "force": Schema.bool("Switch off at once; unsaved work is lost"),
             "save": Schema.bool("Don't shut down: save the memory with everything open, and switch off. The next vm_start, or a copy, goes on from there, but only while the screen of this Mac is not locked"),
         ], required: ["vm"]), annotations: [.destructive]),
         Tool(name: "vm_delete", description: "Deletes a stopped VM for good, with everything in it. Images can't be deleted here.", inputSchema: Schema.object(["vm": vm], required: ["vm"]), annotations: [.destructive]),
-        Tool(name: "vm_state", description: "Tells the state of a VM: screen size, whether Accessibility is there, the active application, running applications, and a map of the windows that can be seen, front to back: id, frame, layer, which part is visible.", inputSchema: Schema.object(["vm": vm, "all": Schema.bool("Also windows that are covered, minimized or hidden")], required: ["vm"]), annotations: [.readOnly]),
+        Tool(name: "vm_state", description: "Tells the state of a VM: screen size, IP address in the network of its Mac, that nobody is logged in when it is so, whether Accessibility is there, the active application, running applications, and a map of the windows that can be seen, front to back: id, frame, layer, which part is visible.", inputSchema: Schema.object(["vm": vm, "all": Schema.bool("Also windows that are covered, minimized or hidden")], required: ["vm"]), annotations: [.readOnly]),
         Tool(name: "vm_screenshot", description: "Takes a picture of the screen, a window or a part of the screen. A point of the picture is on the screen at region.x + px / scale, region.y + py / scale.", inputSchema: Schema.object([
             "vm": vm, "window": Schema.string("Id of a window from vm_state; what covers it is in the picture too"), "region": Schema.rect("Part of the screen"),
             "maxWidth": Schema.integer("Shrink the picture to this width"),
@@ -147,12 +151,12 @@ enum ToolList {
         Tool(name: "vm_network_capture", description: "Records all packets of a VM that was started with network true into a .pcap file on this Mac, for Wireshark or tcpdump. The file holds the contents, also what was not encrypted, so record only when it is needed.", inputSchema: Schema.object([
             "vm": vm, "action": Schema.one(["start", "stop"], "What to do"), "path": Schema.string("start: new .pcap file, whole path, may start with ~/; without it one in the folder recordings of ViyVM"),
         ], required: ["vm", "action"]), annotations: [.nonDestructive]),
-        Tool(name: "vm_credentials", description: "Lists the accounts whose fields can be typed into a VM, with the names of the fields. Values are never shown.", inputSchema: Schema.object([:]), annotations: [.readOnly]),
-        Tool(name: "vm_type_credential", description: "Types a field of an account into the field that has the focus, or into the element ref, without showing the value. Secrets go into password fields only. In a VM without guest tools nobody can check that: click the field first, and look at the screen when the answer says checked false; a person has to allow it for the account. The account macos is the user of the VM.", inputSchema: Schema.object([
+        Tool(name: "vm_credentials", description: "Lists the accounts whose fields can be typed into a VM, with the names of the fields. Values are never shown. With apps or sites an account goes only there.", inputSchema: Schema.object([:]), annotations: [.readOnly]),
+        Tool(name: "vm_type_credential", description: "Types a field of an account into the field that has the focus, or into the element ref, without showing the value. Secrets go into password fields only, except for the visibleFields of the account; wrong_place means that the account is not for this application or site. After the outcome interrupted the focus has moved, and the old field may hold a part: look, then type again. In a VM without guest tools nobody can check that: click the field first, and look at the screen when the answer says checked false; a person has to allow it for the account. The account macos is the user of the VM.", inputSchema: Schema.object([
             "vm": vm, "account": Schema.string("From vm_credentials"), "field": Schema.string("For example login, email, password or totp"),
             "ref": Schema.string("Element that gets the focus first"), "submit": Schema.bool("Press Return at the end"),
         ], required: ["vm", "account", "field"]), annotations: [.destructive]),
-        Tool(name: "vm_exec", description: "Runs a command in the VM as the user at its screen, inside their session, so open works. The first use of Desktop, Documents, Downloads or the data of another application in a sandbox makes macOS ask for permission on the screen of the VM, and the command waits for the answer; macOS 27 refuses that data without asking. Other folders, such as the home folder itself, need none.", inputSchema: Schema.object([
+        Tool(name: "vm_exec", description: "Runs a command in the VM as the user at its screen, inside their session, so open works. macOS guards Desktop, Documents, Downloads and the data of other applications: it asks on the screen of the VM or refuses. A command that waits for such an answer is ended after some seconds, with the question in asked. vm_permission full_disk_access for \(PermissionRequest.guestTools) lets commands and copies read everything. Other folders, such as the home folder itself, need none.", inputSchema: Schema.object([
             "vm": vm, "command": Schema.list(["type": "string"], "Program with its full path, then its arguments"),
             "shell": Schema.string("Or a line for zsh, run in the home folder"), "timeout": Schema.number("Seconds, 30 without it, at most 600; in the background no limit without it"),
             "root": Schema.bool("True: as root, outside of the user's session; only for what needs it"),

@@ -157,6 +157,62 @@ import ViyProtocol
         #expect(await r.ask("vm.type_credential", ["account": .string("mail"), "field": .string("password")]).value == nil)
     }
 
+    private let page = AccountPlace(app: AppInfo(pid: 5, name: "Safari", bundleID: "com.apple.Safari"), page: "https://good.example", field: "the password field \"P\"")
+    private func type(_ r: Room, _ look: @escaping @MainActor () throws -> AccountPlace) -> Task<Result<AccountPlace?, ViyError>, Never> {
+        let desk = r.desk!
+        return Task { do { return .success(try await desk.pass(Request(id: 1, method: "vm.type_credential", params: .object(["account": .string("mail"), "field": .string("password")])), client: "mcp-1", look: { try look() }).place) } catch { return .failure(error as! ViyError) } }
+    }
+
+    @Test func nobodyIsAskedForWhatCanNotBeTyped() async throws {
+        let r = try Room { $0[.accounts] = .ask }
+        #expect(await type(r) { throw ViyError(.notSecureField, "x") }.value == .failure(ViyError(.notSecureField, "x")))
+        #expect(r.shown.isEmpty && r.answers.isEmpty)
+        // What a rule decides alone needs no look, and nothing in the VM is touched.
+        for (d, c) in [(Decision.deny, ViyError.Code.notAllowed), (.allow, nil)] as [(Decision, ViyError.Code?)] {
+            try Home.changePolicy(in: r.vm) { $0[.accounts] = d }
+            let got = await type(r) { Issue.record("looked"); return AccountPlace() }.value
+            if case .failure(let e) = got { #expect(e.code == c) } else { #expect(c == nil) }
+        }
+    }
+
+    @Test func alwaysMeansThisPlace() async throws {
+        let r = try Room { $0[.accounts] = .ask }, page = page
+        let a = type(r) { page }, q = try await r.questions()[0]
+        #expect(q.details.contains("application: Safari (com.apple.Safari)") && q.details.contains("page from: https://good.example") && q.details.contains("the password field \"P\"") && q.choices.contains(.always))
+        r.desk.answer(q.id, .always)
+        #expect(await a.value == .success(page))
+        #expect(try Home.policy(in: r.vm).always == [Grant(account: "mail", at: "com.apple.Safari / https://good.example")])
+        #expect(await type(r) { page }.value == .success(page)); #expect(r.shown.isEmpty)
+        var evil = page; evil.page = "https://evil.example"
+        let b = type(r) { [evil] in evil }; r.desk.answer(try await r.questions()[0].id, .no)
+        guard case .failure(let e) = await b.value else { Issue.record("typed on another page"); return }
+        #expect(e.code == .notApproved)
+        #expect(r.journal.contains { $0.params?["place"]?.string == "com.apple.Safari / https://evil.example" })
+    }
+
+    /// A page that was given a login can show it as the name of a field.
+    @Test func whatTheGuestSaysIsCleanedForTheQuestion() async throws {
+        let r = try Room { $0[.accounts] = .ask }, desk = r.desk!; var place = page; place.field = "the ordinary field \"me@example.com\""
+        let a = Task { [place] in _ = try? await desk.pass(Request(id: 1, method: "vm.type_credential", params: .object(["account": .string("mail"), "field": .string("password")])), client: "mcp-1", look: { place }, clean: { $0.replacing("me@example.com", with: "‹mail.login›") }) }
+        let q = try await r.questions()[0]
+        #expect(q.details.contains("‹mail.login›") && !q.details.contains("me@example") && QuestionBox(r.home).open().allSatisfy { !$0.details.contains("me@example") })
+        desk.answer(q.id, .no); await a.value
+    }
+
+    /// Also an answer that ViyVM 0.1.0 kept, which named no place.
+    @Test func whereNobodyCanTellItIsAskedEachTime() async throws {
+        let r = try Room { $0[.accounts] = .ask; $0.always = [Grant(.accounts, "mail")] }, page = page
+        var blind = page; blind.page = nil
+        for place in [blind, AccountPlace()] {
+            let a = type(r) { place }, q = try await r.questions()[0]
+            #expect(q.choices == [.once, .no]); r.desk.answer(q.id, .once); #expect(await a.value == .success(place))
+        }
+        let a = type(r) { page }; r.desk.answer(try await r.questions()[0].id, .once); #expect(await a.value == .success(page))
+        // Its own steps in System Settings are still allowed by it.
+        try Home.changePolicy(in: r.vm) { $0[.permissions] = .allow; $0.always = [Grant(.accounts, "macos")] }
+        #expect(await r.ask("vm.permission").value == nil)
+    }
+
     @Test func anAgentCanNotSpeakForAPerson() {
         let r = Request(id: 1, method: "vm.stop", params: .object(["person": .bool(true), "force": .bool(true)]))
         #expect(PolicyDesk.honest(r, "mcp-1").params == .object(["force": .bool(true)]) && PolicyDesk.honest(r, "app").params == r.params)
@@ -172,7 +228,7 @@ import ViyProtocol
         // After it was allowed, and before the file is opened.
         let desk = r.desk!, passed = Task { try await desk.pass(Request(id: 1, method: "vm.copy", params: .object(p)), client: "mcp-1") }
         desk.answer(try await r.questions()[0].id, .once)
-        let still = try await passed.value
+        let still = try await passed.value.still
         try still()
         // While the question is open.
         let a = r.ask("vm.copy", p), q = try await r.questions()[0]

@@ -25,7 +25,7 @@ private let edit = AppInfo(pid: 2, name: "TextEdit", bundleID: "com.apple.TextEd
         func takeBack(within: Double) async throws -> PasteResult { PasteResult(taken: true, restored: true) }
         func resolve(_ path: String) async throws -> PanelPlace { PanelPlace(path: path, real: path) }
         func command(_ r: CommandRequest) async throws -> CommandState { throw ViyError(.commandNotFound, "no") }
-        func texts(in region: Rect?) async throws -> [RecognizedText] { [] }
+        func texts(in region: Rect?, enough: @escaping @Sendable ([RecognizedText]) -> Bool) async throws -> [RecognizedText] { [] }
         var asked = 0
     }
 

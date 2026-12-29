@@ -257,7 +257,7 @@ public struct SwiftTest {
         let everywhere = c.restart == true ? ", everywhere: true" : ""
         let set = [c.language.map { ".language(\(Self.literal($0))\(everywhere))" }, c.region.map { ".region(\(Self.literal($0))\(c.language == nil ? everywhere : ""))" },
                    c.timeZone.map { ".timeZone(\(Self.literal($0)))" }, c.time.map { ".time(\(Self.literal($0)))" }, c.freeSpace.map { ".freeSpace(megabytes: \(($0.bytes + 999_999) / 1_000_000))" },
-                   c.appearance.map { ".appearance(.\($0))" }, c.accent.map { ".accent(.\($0))" }, on("moreContrast", c.moreContrast), on("lessMotion", c.lessMotion), on("lessTransparency", c.lessTransparency),
+                   c.appearance.map { ".appearance(.\($0))" }, c.accent.map { ".accent(.\($0))" }, c.textCorrections.map { ".textCorrections(\($0))" }, on("moreContrast", c.moreContrast), on("lessMotion", c.lessMotion), on("lessTransparency", c.lessTransparency),
                    c.textSize.map { ".textSize(.\($0))" }].compactMap { $0 }
         return (c.reset == true ? ["try await vm.conditions.reset()"] : []) + (set.isEmpty ? [] : ["try await vm.conditions.set(\(set.joined(separator: ", ")))"])
     }

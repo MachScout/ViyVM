@@ -19,6 +19,7 @@ For those who use ViyVM. They describe the current version.
   - [What changed in the system](guide/system-changes.md): installers and removals
   - [Updates of an application](guide/app-updates.md) from its old versions
   - [Starting from a saved desktop](guide/saved-start.md) instead of booting
+- [Running a build of Xcode in a VM](guide/xcode.md): its output, exit code or crash
 - [Updates of macOS](guide/updates.md): a newer version or a beta in a VM
 - [VMs on other Macs](guide/macs.md): two more places for each Mac you have
 - [Network](guide/network.md), [Accounts](guide/accounts.md), [Permissions](guide/permissions.md),
@@ -42,6 +43,7 @@ Written once, with the date of that day, and not updated afterwards: names and n
 |---|---|---|
 | First version | [design](design/2026-12-23-first-version.md), [plan](plans/2026-12-23-first-version.md) | [runner](results/runner.md), [guest tools](results/guest-tools.md), [accessibility](results/accessibility.md), [credentials](results/credentials.md), [MCP and files](results/mcp-and-files.md), [image builder](results/image-builder.md) |
 | Application | [design](design/2026-12-23-app.md), [settings and machines](design/2026-12-24-app-settings-and-machines.md) | [application](results/app.md), [settings and machines](results/app-settings-and-machines.md) |
+| Builds from Xcode | [design](design/2026-12-29-xcode-debug.md) | |
 | What agents see | [screen map](design/2026-12-23-screen-map.md), [waiting](design/2026-12-24-input-waits.md) | [screen map](results/screen-map.md), [waiting](results/input-waits.md), [what agents see](results/what-agents-see.md), [commands and pasting](results/commands-and-pasting.md), [command line](results/command-line.md) |
 | Network | [design](design/2026-12-23-guest-network.md), [window](design/2026-12-26-network-window.md) | [results](results/guest-network.md), [window](results/network-window.md) |
 | Test library | [design](design/2026-12-23-test-library.md) | [results](results/test-library.md), [LuLu](results/lulu.md) |

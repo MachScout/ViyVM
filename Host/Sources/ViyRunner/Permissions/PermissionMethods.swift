@@ -6,8 +6,8 @@ import ViyProtocol
 @MainActor enum PermissionMethods {
     /// What the call that is under way is about. A process runs one VM.
     static var running: String?
-    /// These need the screen or the guest tools to themselves. Commands, copies and everything that only reads may go on.
-    static let disturbing: Set = ["vm.input", "vm.element_action", "vm.type_credential", "vm.permission", "vm.update_tools", "vm.apply_settings", "vm.request_accessibility", "vm.conditions_set", "vm.update_install"]
+    /// These need the screen or the guest tools to themselves, or would hold them up. Commands, copies and everything that only reads may go on.
+    static let disturbing: Set = ["vm.input", "vm.element_action", "vm.type_credential", "vm.permission", "vm.update_tools", "vm.apply_settings", "vm.request_accessibility", "vm.conditions_set", "vm.update_install", "vm.pause"]
 
     /// Waiting for its turn, a click would outlive the patience of its client and be done minutes later on another screen.
     static func refuse(_ method: String) throws {
@@ -16,18 +16,30 @@ import ViyProtocol
     }
 
     static func change(_ params: JSONValue, _ host: VMHost) async throws -> JSONValue {
-        let r: PermissionRequest
+        var r: PermissionRequest
         do { r = try params.decode() } catch is DecodingError {
             throw ViyError(.badRequest, "Give permission and app.", hint: "Permissions: \(PermissionKind.allCases.map(\.rawValue).joined(separator: ", ")). app is a bundle identifier.")
         }
         guard let session = host.guest.parts[.session] else { throw GuestConnection.gone }
         try GuestPart(session.hello).needIdentifiers()
+        r = try guestTools(r, host.guest.parts[.root]?.hello)
         // Not one after the other: the second would find a screen that its client has never seen.
         try refuse("vm.permission")
         running = "\(r.permission.words) of \(r.app)"
         defer { running = nil }
         // The whole way has one turn: a click of somebody else in between would lead elsewhere.
         return try await host.inOrder { try await JSONValue(encoding: change(r, os: session.hello.os, HostDesk(host: host))) }
+    }
+
+    private static let toolsID = "com.machscout.viyvm.guest-tools"
+    /// Older daemons lie outside of any application: the entry would be there and change nothing for commands.
+    static func guestTools(_ r: PermissionRequest, _ root: Hello?) throws -> PermissionRequest {
+        guard [PermissionRequest.guestTools, toolsID].contains(r.app) else { return r }
+        if r.permission == .fullDiskAccess, r.revoke != true {
+            guard let root else { throw GuestConnection.gone }
+            guard root.capabilities.contains(.sharedAccess) else { throw ViyError(.toolsOutdated, "Commands of the guest tools of this VM (\(root.version)) can't get Full Disk Access.", hint: "Update them: viy tools update <vm>") }
+        }
+        return PermissionRequest(permission: r.permission, app: toolsID, revoke: r.revoke)
     }
 
     static func change(_ r: PermissionRequest, os: String?, _ desk: any PermissionDesk, pace: Double = 1) async throws -> PermissionResult {

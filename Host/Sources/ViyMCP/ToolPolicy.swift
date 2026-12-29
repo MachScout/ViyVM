@@ -7,11 +7,13 @@ import ViyProtocol
 enum ToolPolicy {
     /// All that they do is ask the runner of the VM, and it judges each request.
     static let throughRunner: Set = ["vm_state", "vm_screenshot", "vm_input", "vm_elements", "vm_element_action", "vm_changes", "vm_record", "vm_events", "vm_wait_for", "vm_network", "vm_network_log", "vm_network_capture",
-                                     "vm_type_credential", "vm_exec", "vm_copy", "vm_permission", "vm_stop", "vm_update", "vm_conditions", "vm_system_changes", "vm_make_test"]
+                                     "vm_type_credential", "vm_exec", "vm_copy", "vm_permission", "vm_pause", "vm_stop", "vm_update", "vm_conditions", "vm_system_changes", "vm_make_test", "vm_debug_run", "vm_debug_wait"]
     /// Tools with a file of their own that write on this Mac by themselves: the argument with the path. It is judged before they begin.
     static let writes = ["vm_make_test": "file"]
     /// They do something by themselves, and ask `VMAccess.allow` before it.
     static let here: Set = ["vm_clone", "vm_start", "vm_delete"]
+    /// Tools that build on this Mac: the argument with the project. The rest that they do is judged by the runner.
+    static let builds = ["vm_debug_run": "project"]
     static let looks: Set = ["vm_list", "vm_credentials"]
     static func knows(_ tool: String) -> Bool { throughRunner.contains(tool) || here.contains(tool) || looks.contains(tool) }
 }
@@ -45,6 +47,13 @@ final class HomeDesk: Sendable {
     /// Returns when all of this is allowed. `vm` is nil for a new one, and for one on another Mac, called `far`: then the rules for new VMs hold.
     func pass(_ kinds: [PolicyKind], vm: String?, far: String? = nil, _ what: String) throws { for k in kinds { try pass(Need(k), vm, far, what) } }
 
+    /// A project that is to be built here. The answer proves right before Xcode starts that the path still leads there.
+    func passBuild(_ path: String, vm: String?, far: String? = nil) throws -> @Sendable () throws -> Void {
+        let place = try HostPath(path)
+        try pass(Need(.builds, file: FileUse(path, writes: false)), vm, far, "build \(place.path)")
+        return { guard try HostPath(path) == place else { throw PolicyErrors.moved(path) } }
+    }
+
     /// Files of this Mac that go to a VM on another one, or come from there: the runner over there only sees copies of them. The rules for new VMs hold.
     /// The answer proves right before a file is opened that its path still leads where it did.
     @discardableResult
@@ -63,7 +72,7 @@ final class HomeDesk: Sendable {
             if let m = $0[vm ?? ""], m.changed == p.changed { return m.run }
             $0[vm ?? ""] = Memory(changed: p.changed); return []
         }
-        return try Judge(p, run: kept, protected: n.file == nil ? [] : home.protectedPlaces()).judge(n).verdict
+        return try Judge(p, run: n.kind == .builds ? p.untilStop : kept, protected: n.file == nil ? [] : home.protectedPlaces()).judge(n).verdict
     }
 
     private func pass(_ n: Need, _ vm: String?, _ far: String?, _ what: String) throws {
@@ -76,14 +85,16 @@ final class HomeDesk: Sendable {
         }
         let same = "\(kind.rawValue) \(what)"
         if memory.withLock({ $0[vm ?? ""]?.refused.contains(same) == true }) { decided("no", by: "viy", kind, at, path); throw PolicyErrors.notApproved(.refusedBefore, what) }
-        // What is deleted is gone: there is nothing that an answer for longer could be about.
-        let q = Question(vm: vm, far: far, client: client, program: home.program(of: client), kind: kind, file: n.file, details: what, choices: kind == .delete ? [.once, .no] : [.once, .run, .always, .no], patience: patience)
+        // What is deleted is gone: there is nothing that an answer for longer could be about. When a VM on another Mac stops is not known here.
+        let q = Question(vm: vm, far: far, client: client, program: home.program(of: client), kind: kind, file: n.file, details: what, choices: kind == .delete ? [.once, .no] : kind == .builds && vm == nil ? [.once, .always, .no] : [.once, .run, .always, .no], patience: patience)
         guard let answer = try ask(q, n, what) else { return }
         decided(answer.rawValue, by: "person", kind, at, path)
         switch answer {
         case .no: memory.withLock { _ = $0[vm ?? "", default: Memory()].refused.insert(same) }; throw PolicyErrors.notApproved(.refused, what)
         case .once: break
         case .always where (try? home.changePolicy(vm) { $0.always.insert(wanted) }) != nil: break
+        // The VM runs, and its runner takes the answer away with its end.
+        case .run where kind == .builds: _ = try home.changePolicy(vm) { $0.untilStop.insert(wanted) }
         case .run, .always: memory.withLock { _ = $0[vm ?? "", default: Memory()].run.insert(wanted) }
         }
     }

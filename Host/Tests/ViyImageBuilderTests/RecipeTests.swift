@@ -114,7 +114,7 @@ private func problem(_ body: () throws -> Void) -> String? { do { try body(); re
     @Test func thePasswordIsTypedAndNeverTold() throws {
         let s = FakeScreen([.init(texts: [t("Create", 640, 290)], next: { _ in false })])
         let why = problem { try run(#"{"screens": [{"name": "user", "see": ["Create"], "do": [{"account": "user"}, {"key": "tab"}, {"account": "password"}]}]}"#, s) }
-        #expect(s.done.prefix(3) == [.type("tester"), .key("tab"), .type("pass-word-1")])
+        #expect(s.done.prefix(3) == [.secret("tester", field: "user"), .key("tab"), .secret("pass-word-1", field: "password")])
         #expect(why?.contains("pass-word-1") == false && !"\(account)".contains("pass-word-1"))
     }
 

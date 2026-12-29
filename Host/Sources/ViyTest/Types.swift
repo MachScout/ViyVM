@@ -99,6 +99,10 @@ public struct Ran: Sendable {
     public var status: Int32
     public var output, errors: String
     public var timedOut: Bool
+    /// The question of macOS about the guest tools that the command waited for, in the words on the screen; it was ended because of it.
+    public var asked: String?
+    /// What to do then, or what else may have been in the way of the command.
+    public var hint: String?
 }
 
 /// Why a step of a test did not work. It is shown once, on the line of the step.

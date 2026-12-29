@@ -52,6 +52,8 @@ viy set demo --cpus 6 --memory 12 --display 1440x900 --retina --sound --share ~/
   of the VM need nothing more. A VM that came from somebody else may name other folders in its settings: then the application asks at the
   start, and `viy start` answers `share_not_allowed`. `viy config shares` shows the list, `viy config shares add <folder>` or `<folder>:rw`
   and `remove <folder>` change it. Folders inside of one on the list are allowed too. `--unshare` takes a folder from one VM, not from the list.
+- A folder that a VM needs only once goes to `viy start` and changes no settings: see
+  [a folder for one run](command-line.md#a-folder-for-one-run).
 - `--network usual`, `control` or `off`; `--new-mac` gives a new MAC address.
 - A saved state fits only the settings it was saved with; `--discard-state` gives it up.
 
@@ -69,7 +71,10 @@ viy config folders add /Volumes/Work/VMs
 A new VM goes there with `--folder`, and `viy move demo --to <folder>` moves one. To another disk the files are copied and compared
 before the old ones are deleted. While a disk is not connected its VMs are listed as `disconnected`.
 
-## Saved state
+## Pause and saved state
+
+*Pause* holds a VM where it is, and *Continue* lets it go on: in the menu of its row and in the menu of its window. It keeps its memory
+and its place among the two that may run. More in [Command line](command-line.md#pausing).
 
 *Save State and Stop* keeps everything that is open in the VM, and the next start goes on from there. The limits are in
 [Command line](command-line.md#saving-instead-of-shutting-down).

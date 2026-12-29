@@ -72,8 +72,9 @@ The package holds only the library. `ViyVM.app` has to be installed, and the ima
 - When a field took nothing of what `type` typed, or only its end, it is typed once more and the output says "the typed text was
   lost"; if that comes often in one place, look at the application.
 - `.timeLimit` also counts the time a test waits for its turn.
-- macOS may correct what is typed, for example the first letter in TextEdit. `type` knows the US keyboard; for other letters there is
-  `set`.
+- macOS may [correct what is typed](conditions.md#corrections-of-typed-text), for example the first letter in TextEdit. The condition
+  `.textCorrections(false)` stops that. `type` has the characters of the keyboard layout that is active in the VM; for others there are
+  `paste` and `set`.
 
 | Variable | |
 |---|---|

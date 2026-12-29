@@ -4,7 +4,7 @@ import ViyProtocol
 
 /// Does a list of actions, one after another. Those that depend on what is on the screen look when their turn comes.
 @MainActor struct InputRun {
-    let plan: InputPlan
+    var plan: InputPlan
     let source: any WaitSource
     /// Sends steps to the VM; throws when a person has taken control.
     let send: ([InputStep]) async throws -> Void
@@ -16,19 +16,52 @@ import ViyProtocol
     /// Remembers for the journal where the actions went.
     var hits: HitLog?
 
-    func run(_ actions: [InputAction]) async throws -> InputResult {
+    /// Behind what was asked for before. Nothing may be waited for until the place in the queue is taken, or a later click gets in front of this text.
+    func run(_ actions: [InputAction], in queue: ActionQueue) async throws -> InputResult {
+        // Bad input is refused at once, not after what is still to be done before it.
+        _ = try plan.parts(actions, keysLater: true)
+        return try await queue.run { try await run(actions) }
+    }
+
+    func run(_ actions: [InputAction]) async throws -> InputResult { var run = self; return try await run.go(actions) }
+
+    /// The layout may have become another one, by an action before or in another window.
+    private mutating func readLayout(for actions: [InputAction]) async throws {
+        // Guest tools that hang must not hold up every key.
+        if !plan.keyboard.unread { plan.keyboard = await source.keyboard() }
+        // A password typed with the keys of a guessed layout is a wrong one, and nobody sees it.
+        guard let field = actions.compactMap({ if case .secret(_, let f) = $0 { f } else { nil } }).first else { return }
+        for _ in 0..<2 where plan.keyboard.unread { plan.keyboard = await source.keyboard() }
+        if plan.keyboard.unread { throw ViyError(.timeout, "The guest tools did not tell the keyboard layout of the VM, so the \(field) was not typed.", hint: "The VM may be busy. Try again in a moment.") }
+    }
+
+    /// What the layout lacks is refused before anything is done, up to the first action that may choose another layout.
+    private func checkKeys(_ actions: [InputAction]) throws {
+        for a in actions {
+            if a.pressesKeys { _ = try plan.steps([a]) }
+            // Without a layout that somebody in the VM tells, it stays that of the US.
+            if plan.keyboard.layout != nil, a.mayChooseLayout { return }
+        }
+    }
+
+    private mutating func go(_ actions: [InputAction]) async throws -> InputResult {
         // Everything that can be checked is checked before anything is done.
-        let parts = try plan.parts(actions)
+        let parts = try plan.parts(actions, keysLater: true)
+        if actions.contains(where: \.needsLayout) { try await readLayout(for: actions); try checkKeys(actions) }
         if parts.contains(where: { if case .paste = $0 { true } else { false } }) { try source.canPaste() }
         var steps: [InputResult.Step] = []
         // What the action before a wait causes may come before the wait begins.
         var events = source.events.cursor, network = source.networkCursor
-        for (i, part) in parts.enumerated() {
+        for i in actions.indices {
+            if i > 0, actions[i].needsLayout { try await told(i, actions) { try await readLayout(for: [actions[i]]) } }
+            let part = parts[i]
             if case .wait = part {} else { events = source.events.cursor; network = source.networkCursor }
             switch part {
-            case .steps(let s):
+            case .steps(var s):
+                if actions[i].pressesKeys { s += try await told(i, actions) { try plan.steps([actions[i]]) } }
                 if let hits { try await send([]); await hits.point(actions[i], i + 1, after: i > 0 ? actions[i - 1] : nil, source) }
                 try await send(s)
+                if actions[i].types, let note = plan.keyboard.note { steps.append(.init(action: i + 1, seconds: 0, note: note)) }
             case .wait(let condition, let ms):
                 let step = try await told(i, actions) { try await wait(condition, ms, i, events, network) }
                 steps.append(step)
@@ -44,7 +77,7 @@ import ViyProtocol
                 let found = try await told(i, actions) {
                     // Nothing is sent, but a person in control ends it here too.
                     try await send([])
-                    let f = try await ElementFinder(source: source, interval: interval, wheel: { try await send(plan.wheel($0, $1, down: $2)) }).find(target, within: ms.map { Double($0) / 1000 } ?? ElementFinder.limit)
+                    let f = try await ElementFinder(source: source, interval: interval, wheel: { [send, plan] in try await send(plan.wheel($0, $1, down: $2)) }).find(target, within: ms.map { Double($0) / 1000 } ?? ElementFinder.limit)
                     hits?.element(f, i + 1, source)
                     let act = action(f.point.x, f.point.y), menu = await menu(of: f, act), before = source.events.cursor
                     try await send(plan.steps([act]))

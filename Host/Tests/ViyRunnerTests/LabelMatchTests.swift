@@ -25,4 +25,14 @@ import ViyProtocol
         #expect(ElementList(elements: settings).lines[1] == "dns\t  CheckBox label \"Allow DNS:\" = 1 (press) 20,100 16×16")
         #expect(ElementTarget().missing(in: ElementTree(settings.labelled())).near == ["CheckBox \"Allow DNS:\" = 1", "CheckBox \"Allow Simulator\" = 0"])
     }
+
+    /// The question about a folder on macOS 13. A click on "Allow" pressed the opposite, and macOS remembers the answer.
+    @Test func aPartIsNeverTheOpposite() {
+        for no in ["Don’t Allow", "Don't Allow", "Do Not Allow"] {
+            let tree = ElementTree([e(0, "Button", no, ref: "no", at: (0, 0, 90, 20)), e(0, "Button", "OK", ref: "ok", at: (100, 0, 90, 20))])
+            #expect(ElementTarget(name: "Allow").matches(in: tree) == [])
+            #expect(ElementTarget(name: String(no.prefix(6))).matches(in: tree) == [0] && ElementTarget(name: no).matches(in: tree) == [0], "\(no)")
+        }
+        #expect(ElementTarget(name: "Nothing").matches(in: ElementTree([e(0, "Button", "Do Nothing", ref: "n", at: (0, 0, 90, 20))])) == [0])
+    }
 }

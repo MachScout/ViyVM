@@ -18,6 +18,11 @@ import ViyProtocol
         known.sort { $0.value.count > $1.value.count }
     }
 
+    /// Passwords that a client types itself, as ViyVM does while it sets a machine up.
+    func learn(_ actions: [InputAction]) {
+        for case .secret(let value, let field) in actions where field == "password" { add(Secret(value), account: "macos", field: field) }
+    }
+
     func clean(_ text: String) -> String {
         known.reduce(text) { $0.contains($1.value) ? $0.replacing($1.value, with: $1.name) : $0 }
     }

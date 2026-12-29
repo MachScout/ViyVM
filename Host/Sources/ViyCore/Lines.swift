@@ -67,10 +67,17 @@ public struct VMSummary: Codable, Sendable {
     public var folder: String?
     /// macOS is installed there, and a person still has to go through its first start.
     public var needsSetup: Bool?
+    /// Of a VM that is still being made: what is done now, and how much of that, 0 to 1.
+    public var stage: String?, progress: Double?
+    /// Whether its guest tools have ever answered. Those that a person installed are only known once the VM has run with ViyVM.
+    public enum Tools: String, Codable, Sendable { case installed, unknown }
+    public var tools: Tools?
     /// Where an image was pushed to or pulled from.
     public var registry: RegistryMark?
     /// States of VMs that are known but can't be used.
     public static let away = "disconnected", nameTaken = "name_taken"
+    /// Of an image: VMs can be made from it.
+    public static let ready = "ready"
     public init(name: String, kind: String, state: String, udid: String? = nil, origin: String? = nil, os: String? = nil, savedAt: Date? = nil, folder: String? = nil, error: ViyError? = nil) {
         self.folder = folder; self.os = os; self.savedAt = savedAt; self.name = name; self.kind = kind; self.state = state; self.udid = udid; self.origin = origin; self.error = error
     }
@@ -84,9 +91,9 @@ extension Home {
                 let word = kind == .vms ? "vm" : "image"
                 do {
                     let b = try open(kind, name), s = kind == .vms ? state(name) : (.stopped, nil)
-                    var out = VMSummary(name: name, kind: word, state: kind == .vms ? s.0.rawValue : "-",
+                    var out = VMSummary(name: name, kind: word, state: kind == .vms ? s.0.rawValue : VMSummary.ready,
                                      udid: MachineIdentity.udid(model: b.config.hardwareModel, identifier: b.config.machineIdentifier), origin: b.meta.origin, os: b.meta.os, savedAt: b.savedAt, folder: kind == .vms && !folders.isEmpty ? b.url.deletingLastPathComponent().path : nil, error: s.1)
-                    out.needsSetup = b.meta.needsSetup; out.registry = b.meta.registry
+                    out.needsSetup = b.meta.needsSetup; out.registry = b.meta.registry; out.tools = b.meta.hasTools ? .installed : .unknown
                     return out
                 } catch { return VMSummary(name: name, kind: word, state: "broken", error: error as? ViyError) }
             }
@@ -187,8 +194,12 @@ extension VMStatus {
 
     public var lines: [String] {
         var out = ["\(state.rawValue), screen \(Int(display.width))×\(Int(display.height))"]
+        if state == .paused { out.append("it stands still, and so does its picture, until it is resumed") }
+        if recovery == true { out.append("macOS Recovery: there are no guest tools here, only pictures, input by coordinates and waits for a text") }
         for (role, part) in guest.sorted(by: { $0.key < $1.key }) { out.append("guest tools: \(role) \(part.version), macOS \(part.os ?? "?")\(part.proven == false ? "; older ones, which can't prove that they are the real ones" : "")") }
+        if let l = whoIsLoggedIn { out.append(l) }
         if let accessibility { out.append("Accessibility: \(accessibility ? "yes" : "no")") }
+        if let ip { out.append("IP address: \(ip)\(ipSource == .leases ? ", as given by its Mac; the guest tools don't answer" : "")") }
         if let n = network { out.append("network under control: \(n.summary)") }
         if let updating { out.append("macOS is being updated: \(updating)") }
         if inputLost == true { out.append("the mouse does not reach it: stop it and start it again") }
@@ -200,8 +211,17 @@ extension VMStatus {
         if windows?.isEmpty == false { out.append("windows, front to back:") }
         for w in windows ?? [] { out.append("  " + w.line) }
         if let covered, covered > 0 { out.append("  and \(covered) that others cover") }
-        for (field, why) in unavailable.sorted(by: { $0.key < $1.key }) { out.append("no \(field): \(why)") }
+        for (field, why) in unavailable.sorted(by: { $0.key < $1.key }) { out.append("no \(field): \(field == "windows" && loggedIn == false ? "nobody is logged in" : why)") }
         return out
+    }
+
+    /// Nil when it needs no word: somebody is logged in and the guest tools are there, or nobody asked.
+    public var whoIsLoggedIn: String? {
+        switch loggedIn {
+        case false?: "nobody is logged in: macOS shows its login window, or is still starting"
+        case true?: guest["session"] == nil ? "a user is logged in, but ViyGuestTools.app does not answer from their session" : nil
+        case nil: unavailable["windows"] == nil || guest["session"] != nil ? nil : "whether somebody is logged in is not known: " + (guest.isEmpty ? "no guest tools are connected" : "the guest tools do not tell")
+        }
     }
 
     /// The part of the screen a window covers.

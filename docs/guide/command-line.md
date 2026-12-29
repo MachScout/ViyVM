@@ -30,7 +30,7 @@ viy changes demo --wait 3
 at once. `viy stop demo` shuts the VM down, and `viy delete demo` deletes a stopped one for good.
 
 Exit codes: 0 done, 1 error; `wait` ends with 3 when the time ran out, `exec` with the code of the command, or 124 when its time ran
-out. `viy test` ends with 1 when tests failed and with 2 when not everything could run, `viy doctor` with 1 when something will not work.
+out or macOS asked for a [permission](guest-tools.md#files-that-macos-guards) that nobody gave. `viy test` ends with 1 when tests failed and with 2 when not everything could run, `viy doctor` with 1 when something will not work.
 
 These have a guide of their own:
 
@@ -47,7 +47,9 @@ These have a guide of their own:
 | `viy image ready <image>` | an image whose copies [go on from a saved desktop](saved-start.md) |
 | `viy image push`, `viy image pull`, `viy registry login` | images on [a server of your own](registry.md), for several Macs |
 | `viy macs`, `--mac <name>` or `VIY_MAC` | [VMs on other Macs](macs.md) of yours |
+| `viy debug run`, `viy debug wait` | [a build of Xcode](xcode.md) in a VM, with its output and crash |
 | `viy net` | [network control](network.md) |
+| `viy ip <vm>` | [the address of the VM](network.md#the-address-of-a-vm) |
 
 ## In scripts
 
@@ -65,6 +67,14 @@ For agents the tools of [MCP](agents.md) are better; `viy --help` tells the same
   with clicks by element and waits.
 - **Any text, any file.** `viy input <vm> paste "Grüße, 世界"` enters what `type` can't, and `viy input <vm> choose-file "~/rules.json"`
   answers an open or save panel.
+- **What `type` types.** The keys that give this text on the keyboard layout that is active in the VM, also with Option or an accent key. The
+  guest tools tell the layout, and it is asked again before each action, so a switch in between is followed. A character that the layout
+  does not have is refused before anything is done. Behind a click, a shortcut or a wait, which may choose another layout, it is refused
+  when its turn comes, and the answer tells what was done until then. On the login window, without guest tools or with older ones nobody tells the layout,
+  and the keys are those of the US one. With an input method, as for Japanese, the answer says that it may make something else of the text.
+  macOS may [correct what is typed](conditions.md#corrections-of-typed-text).
+- **Who is logged in.** `viy state` says so when nobody is, as on the login window, and says that it is not known when no guest tools
+  answer. In JSON it is `loggedIn`, and missing when unknown.
 - **Long commands.** `viy exec <vm> --background --shell 'make test'` prints an id such as `c1-k7mq` and leaves the command running.
   `viy wait <vm> --command c1-k7mq` waits for its end, with `--text Listening` for a text in its output; `viy exec <vm> --id c1-k7mq`
   shows the output so far, and `--stop` ends it with everything it started. `--root` runs a command as root.
@@ -90,6 +100,75 @@ viy elements demo --scope screen --role Button
 `act` goes through Accessibility and needs no place on the screen: it also presses what is covered, and items of closed menus with
 `--scope menu_bar`. `input` uses the mouse, as a person does.
 
+## A folder for one run
+
+```bash
+viy start demo --wait --share src:~/Projects/app --share results:/tmp/results:rw
+```
+
+The VM finds them in `/Volumes/My Shared Files/src` and `/Volumes/My Shared Files/results`, until it stops. The next start is without them.
+Neither the settings of the VM nor the list of `viy config shares` change: you have allowed the folder by naming it. For a folder that a VM
+should always have there is [`viy set --share`](app.md#settings-of-a-vm).
+
+- The form is `<name>:<folder>`, for reading only, or `<name>:<folder>:rw` for writing too. The name ends at the first colon, so the folder may
+  have colons. Put a `/` after a folder whose own name ends in `:rw`.
+- A name that the settings of the VM use already is refused, and so is the same name twice. Upper and lower case count as the same.
+- A folder in which ViyVM keeps its own files, or one that contains such a folder, can only be shared for reading.
+- A saved VM goes on only with the shared folders it had, so it can't get another one: leave out `--share`, or forget the state with
+  `--fresh`. For the same reason a VM can't be saved while it has a folder for one run.
+- With `--mac` the folder is one of the other Mac. Give its whole path, or one that begins with `~`.
+- Agents have no such parameter in `vm_start`.
+
+## Pausing
+
+```bash
+viy pause demo
+```
+
+```bash
+viy resume demo
+```
+
+A paused VM stands still in the memory of this Mac: it uses no processor, and goes on in a second or two with everything as it was. It keeps
+its memory and its place among the two VMs that may run at a time; to free both, [save it](#saving-instead-of-shutting-down). In the
+application these are *Pause* and *Continue*, for agents the tool `vm_pause`.
+
+- `viy state` and `viy list` say `paused`. State, events, network rules, the log of the network and the last picture can be read meanwhile.
+  Commands, input, elements, copies and waits fail at once with `vm_paused`, and so does a wait that was going on.
+- Input that came before the pause is done first. A command in the background stands still too and goes on; one that somebody waits for
+  answers `vm_paused` at once, and nobody knows then how far it came. What was still waiting for its turn is not done, also not later.
+- Network rules that are changed meanwhile hold at once. The DNS answers that macOS remembers are forgotten when the VM goes on.
+- `viy resume` puts the clock of the VM right and waits for its network. Connections to servers may have been closed by them meanwhile.
+- A film goes on over the pause and shows the still picture.
+- `viy stop` lets the VM go on and shuts it down, `viy stop --force` switches it off, and `viy save` saves it.
+- A VM can't be paused while macOS in it is being updated, a permission is being changed, or its disk grows.
+
+## macOS Recovery
+
+```bash
+viy start demo --recovery --wait
+```
+
+The VM starts with the startup options, where *Options* leads to macOS Recovery: Terminal, Disk Utility, Startup Security Utility. It holds
+for this start only; the next one is a usual one. Setting `recovery-boot-mode` with `nvram` in the VM is refused by macOS, so this option is
+the way. For agents it is `recovery` of `vm_start`.
+
+- Recovery has no guest tools, and macOS allows none there. Screenshots, input by coordinates and `viy wait --text` work; commands, elements,
+  copies and pasting don't, and say why.
+- `--wait` ends when the screen of Recovery is there, not with the guest tools. The state stays `running`, and `viy state` names Recovery.
+- A VM with a saved state is refused, because that state belongs to the disk as it is: shut the VM down first, or give the state up with
+  `--fresh`. Recovery itself can't be saved.
+- `--disk`, `--net` and `--window` work as usual, `--first-boot-account` does not.
+
+## Shutting down
+
+`viy stop` asks macOS to shut down and waits up to 45 seconds. Without guest tools macOS asks on its screen whether it should, and ViyVM
+clicks *Shut Down* there, also in Setup Assistant and in Recovery. It finds the button only when macOS shows it in English.
+
+"Hello" and the page with the languages in Setup Assistant take no such request (seen on macOS 14.6.1). There `viy stop` fails after 45
+seconds; use `viy stop --force`, as nothing has been set up that could be lost. A VM that is
+shut down by `viy stop` before Setup Assistant is finished still *Needs setup* in the application. Everywhere else `--force` loses unsaved work.
+
 ## Saving instead of shutting down
 
 ```bash
@@ -103,7 +182,8 @@ VM with network control was started or stopped.
 
 - The state is used once: when the VM runs again, the file is gone. To keep a moment, copy the saved VM first, or make an image of it.
 - Such a copy goes on from the same moment, keeps the ECID and the network address, and so can't run at the same time as its original
-  or another copy of that state. `viy clone --no-state` makes a copy that boots, and `viy start --fresh` forgets the state.
+  or another copy of that state. `viy clone --no-state` makes a copy that boots, and `viy start --fresh` forgets the state; beside another
+  copy the VM then gets a network address of its own. [More](saved-start.md#for-people-and-agents)
 - The file is as large as the memory in use, up to all memory of the VM.
 - It works only on the Mac that saved it, and may stop working after an update of macOS; then only `--fresh` is left.
 - While the screen of the Mac is locked macOS refuses to resume; the state is kept, so unlock it and start again. For runs with nobody

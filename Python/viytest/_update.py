@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any, Callable, List, Optional, Sequence, Union
 from ._element import App
 from ._errors import VMTestError, seconds, step
 from ._host import Host
-from ._text import is_called
+from ._search import Criteria
+from ._text import TextMatch, is_called
 from ._types import Ran
 from ._versions import AppVersion
 
@@ -261,16 +262,28 @@ def _allowed(vm: "VM", command: List[str], timeout: float) -> Ran:
     """macOS asks on the screen whether the guest tools may read what is in Desktop, Documents and Downloads, and since macOS 14 what belongs to an
     application in a sandbox; until then the command waits. That is about ViyVM and not about the application under test, so the answer is given
     here, and the command once more."""
-    buttons = vm.dialog(containing="viy-guest-daemon").button()
+    # Up to guest tools of 0.1.0 a question is told only when this is over. Newer ones tell it sooner, but need up to 11 s to be sure of it.
+    limit = min(15.0, timeout)
     for _ in range(5):
-        r = vm._exec(command=command, timeout=5)
+        r = vm._exec(command=command, timeout=limit)
         if not r.timed_out:
             return r
+        # Without a question the command only takes long, and nothing on the screen is about it.
+        if r.asked is None:
+            if limit >= timeout:
+                return r
+            limit = timeout
+            continue
+        # Up to guest tools of 0.1.0 macOS names the daemon, later the application around it.
+        name = "viy-guest-daemon" if "viy-guest-daemon" in r.asked else "ViyGuestTools"
+        dialog = vm.app("com.apple.UserNotificationCenter")._place.adding(Criteria("Window", holds=TextMatch(name, part=True)))
+        buttons = dialog.button()
         try:
-            there = len(buttons.all())
+            dialogs, there = len(dialog.all()), len(buttons.all())
         except VMTestError:
             break
-        if there < 2:
+        # With two of them it is not known which one is meant.
+        if dialogs != 1 or there < 2:
             break
         # Its words are in the language of the VM, but in all versions the last button is the one that allows it.
         buttons[there - 1].click()

@@ -44,6 +44,9 @@ import ViyProtocol
         try t.home.learnShares(support: t.support)
         for path in [short.path, "/private" + short.path] { try foreign("v\(path.count)", [SharedFolder(name: "x", path: path, writable: true)]) }
         try t.home.allow([share(short, true)], support: t.support)
+        // Products of builds, which run in VMs and tell what ran.
+        let built = XcodeProject.folder(t.support); try FileManager.default.createDirectory(at: built, withIntermediateDirectories: true)
+        #expect(code { try t.home.check(shares: [SharedFolder(name: "x", path: HostPath(built.path).path, writable: true)], of: "a", support: t.support) } == .badRequest)
         for path in [short.path, "/private" + short.path] { #expect(check("v\(path.count)") == nil && code { try t.home.check(shares: [SharedFolder(name: "x", path: path, writable: true)], of: "a", support: t.support) } == nil, "\(path)") }
     }
 

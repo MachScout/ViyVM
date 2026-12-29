@@ -28,12 +28,14 @@ import ViyProtocol
     let clock: RunClock
     private(set) var steps: [String] = []
     private let limit: Double
+    /// The permission covers what macOS may be asking about the files that this application wants.
+    private let coversFiles: Bool
 
     convenience init(_ desk: any PermissionDesk, _ guide: SettingsGuide, _ permission: PermissionKind, on: Bool, pace: Double = 1) {
-        self.init(desk, guide, asks: guide.questions[permission].map { [$0] } ?? [], limit: PermissionRequest.limit, code: .permissionNotChanged, on: on, pace: pace)
+        self.init(desk, guide, asks: guide.questions[permission].map { [$0] } ?? [], limit: PermissionRequest.limit, code: .permissionNotChanged, on: on, coversFiles: on && permission == .fullDiskAccess, pace: pace)
     }
-    init(_ desk: any PermissionDesk, _ guide: SettingsGuide, asks: [String], agents: [String] = [agent], limit: Double, code: ViyError.Code, on: Bool = true, pace: Double = 1) {
-        self.desk = desk; self.guide = guide; self.asks = asks; self.agents = agents; self.code = code; self.on = on; self.limit = limit
+    init(_ desk: any PermissionDesk, _ guide: SettingsGuide, asks: [String], agents: [String] = [agent], limit: Double, code: ViyError.Code, on: Bool = true, coversFiles: Bool = false, pace: Double = 1) {
+        self.desk = desk; self.guide = guide; self.asks = asks; self.agents = agents; self.code = code; self.on = on; self.limit = limit; self.coversFiles = coversFiles
         clock = RunClock(pace: pace)
     }
 
@@ -111,10 +113,11 @@ import ViyProtocol
             if await asking() != nil { _ = try await question(); throw ViyError(.timeout, "macOS asks for the password now.") }
             if await desk.source.status(brief: false).activeApp?.isCalled(Self.settings) == true { return }
             guard n < 4 else { break }
+            _ = try await allowFiles()
             _ = try await desk.run(["/usr/bin/open", "-b", Self.settings])
             _ = try await poll(3) { await desk.source.status(brief: false).activeApp?.isCalled(Self.settings) == true ? true : nil }
         }
-        throw failed("System Settings does not come to the front; \(await desk.source.status(brief: false).activeApp?.name ?? "something else") is there. No keys were sent.")
+        throw failed("System Settings does not come to the front; \(await desk.source.status(brief: false).activeApp?.name ?? "something else") is there. No keys were sent.", hint: "If macOS asks something on the screen, answer it, then call this again.")
     }
 
     func close() async throws { _ = try await desk.run(["/usr/bin/pkill", "-x", "System Settings"]) }
@@ -144,8 +147,28 @@ import ViyProtocol
                 did("Cancel of an old question"); try await push(cancel)
                 return nil
             }
+            if try await allowFiles() { return nil }
             return try await dismissNote() ? nil : true
         }
+    }
+
+    /// The question of this application about files, such as one that a command of `viy exec` has left. On 13.6 System Settings does not come to the
+    /// front while it is there. The permission says yes to all of it, so this is no other answer. macOS takes a click there and no press through
+    /// Accessibility. When the question is gone, the next one may come at once.
+    private func allowFiles() async throws -> Bool {
+        guard coversFiles, let app, await shows(Self.notes) else { return false }
+        let tree = try await elements(Self.notes), all = tree.elements
+        for w in all.indices where all[w].isWindow {
+            let inside = tree.inside(w).map { all[$0] }
+            guard inside.contains(where: { Self.says($0).map { s in ["files ", "data from other apps"].contains { s.hasPrefix(Self.quoted(app) + " would like to access " + $0) } } == true }),
+                  let allow = inside.first(where: { $0.role == "Button" && ["OK", "Allow"].contains($0.name) }) else { continue }
+            // Another question may lie over it. That is no reason to stop: since macOS 14 System Settings comes to the front all the same.
+            do { try await desk.input([.clickElement(ElementTarget(ref: allow.ref), ms: Int(1_000 * clock.pace))]) } catch let e as ViyError where e.code != .personInControl { continue }
+            // The ref is of this window: a question that comes next has others.
+            if try await poll(2, { await shows(Self.notes) ? try await elements(Self.notes).elements.contains { $0.ref == allow.ref } ? nil : true : true }) == true { did("\(allow.name!) of the question about files") }
+            return true
+        }
+        return false
     }
 
     /// The note comes some time after the application has asked, so also in the middle of the way. True when there was one of this application.

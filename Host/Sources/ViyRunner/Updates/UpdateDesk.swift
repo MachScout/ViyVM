@@ -32,6 +32,6 @@ extension HostDesk: UpdateDesk {
         guard sessionHello == nil, let f = try? await host.focus(nil) else { return false }
         return f.loginScreen && f.secureInput
     }
-    func logIn() async throws { _ = try await CredentialMethods.typeNow(Self.request, CredentialMethods.account(Self.request, host), host) }
+    func logIn() async throws { _ = try await CredentialMethods.typeOwn(Self.request, host) }
     var macSpace: Int64? { Home.freeSpace(host.bundle.url).map(Int64.init) }
 }

@@ -152,6 +152,7 @@
   {"change":{"freeSpace":2500000000},"names":["freeSpace=2500000000"]},
   {"change":{"accent":"graphite","appearance":"dark","textSize":"huge"},"names":["appearance=dark","accent=graphite","textSize=huge"]},
   {"change":{"lessMotion":false,"lessTransparency":true,"moreContrast":true},"names":["moreContrast=true","lessMotion=false","lessTransparency=true"]},
+  {"change":{"accent":"blue","textCorrections":false},"names":["textCorrections=false","accent=blue"]},
   {"error":"\"Ukrainian language\" is not a language. Write it like uk, pt-BR or zh-Hans."},
   {"error":"\"Ukraine\" is not a region. Write two letters, like UA."},
   {"change":{},"names":[]}
@@ -186,6 +187,11 @@
   "lookups": ["10:11:12.345  d3  dns A example.com  ok  10.0.0.1 10.0.0.2  3 ms","10:11:12.345  d4  dns AAAA example.org  not_found  by a rule","10:11:12.345  d5  dns CNAME example.org  ok  www.example.net  11 ms"],
   "windows": ["w7  TextEdit  10,20 300×200  \"Untitled\"","w1  Dock  0,0 1000×800  layer 20  clear, over the whole screen","w2  Finder  0,0 1000×800  on the desktop  \"T\"","w3  Notes  1,2 3×4  \"T\"  #main  focused  covered","w4  Notes  1,2 3×4  \"T\"  visible 45 % at 1,2 3×1","w5  Notes  1,2 3×4  \"T\"  not on the screen","w6  Notes  1,2 3×4  \"T\"  visible 1 %"]
  },
+ "results": [
+  [0,"a\n","",false,null,null],
+  [143,"","",true,"“ViyGuestTools” would like to access files in your Desktop folder.","Answer it."],
+  [1,"","Operation not permitted",false,null,"macOS may have refused this."]
+ ],
  "system_changes": [
   "+ /Applications/X.app (folder)",
   "+ /Library/x (999 bytes)",
@@ -346,7 +352,7 @@
   "accents": ["multicolor","graphite","red","orange","yellow","green","blue","purple","pink"],
   "appearances": ["light","dark","auto"],
   "areas": ["files","daemons","agents","background_items","system_extensions","kernel_extensions","network_extensions","packages","permissions","users","groups","certificates","trust","profiles","rights","network","firewall","ports","protection"],
-  "conditions": ["language","region","timeZone","time","freeSpace","appearance","accent","moreContrast","lessMotion","lessTransparency","textSize"],
+  "conditions": ["language","region","timeZone","time","freeSpace","appearance","accent","textCorrections","moreContrast","lessMotion","lessTransparency","textSize"],
   "dns": ["not_found","refused","none","addresses"],
   "events": ["app.launched","app.terminated","app.activated","window.opened","window.closed","window.moved","window.resized","window.hidden","window.shown","window.focused","window.title_changed","sheet.opened","menu.opened","menu.closed","session.locked","session.unlocked","guest.connected","guest.disconnected","events.gap","control.taken","control.released","recording.started","recording.stopped","network.changed","macos.update","app.crashed"],
   "marks": ["condition","holds","id","index","name","role","subrole","value"],

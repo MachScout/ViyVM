@@ -1,25 +1,9 @@
 import CoreGraphics
 import CoreText
 import Foundation
+import Synchronization
 import ViyCore
 import ViyProtocol
-
-public enum BuildStage: String, Codable, Sendable, CaseIterable {
-    /// Finding or downloading the IPSW file.
-    case ipsw
-    case install, firstStart, tools, accessibility, check
-
-    public var title: String {
-        switch self {
-        case .ipsw: "macOS from Apple"
-        case .install: "installing macOS"
-        case .firstStart: "first start and the user"
-        case .tools: "guest tools and settings"
-        case .accessibility: "Accessibility for the guest tools"
-        case .check: "checking a clone"
-        }
-    }
-}
 
 /// What becomes a VM of its own at the end, not an image.
 public struct NewMachine: Codable, Sendable, Equatable {
@@ -43,6 +27,8 @@ public struct BuildOptions: Codable, Sendable, Equatable {
     public var accessibility = false
     /// JSON with the user. Without it the user comes from the credentials, or is made up and kept there.
     public var accountFile: URL?
+    /// Or this account of the credentials.
+    public var accountName: String?
     public var machine: NewMachine?
     public var model: ModelChoice?
     /// An image is always set up.
@@ -83,6 +69,8 @@ public struct BuildRecord: Codable, Sendable, Equatable {
     public var error: ViyError?
     /// The user was made up for this image, so its entry goes away with a build that is given up.
     public var madeAccount = false
+    /// One was given on standard input and kept.
+    public var keptAccount: Bool?
     /// The process that builds; it says nothing once the lock is free.
     public var pid: Int32?
 
@@ -123,11 +111,17 @@ public final class Builder {
     /// The VM that a stage works in. A person can look at it and help: viy show build-<name>.
     public var vmName: String { Self.vmName(name) }
     public var identity: NewIdentity? { record.options.identity }
-    public static func vmName(_ image: String) -> String { "build-\(image)" }
+    /// How to look at it from another terminal.
+    public var follow: [String] {
+        let machine = record.options.machine != nil
+        return ["Follow it from another terminal:", "  \(machine ? "viy list" : "viy image list")", "  tail -f \(ShellWord.told(Self.log(name, home).path))"]
+            + (record.options.automatic ? ["  viy show \(vmName)     its screen. Until it is finished the VM has this name; it is there from the first start of macOS on"] : [])
+    }
+    public static func vmName(_ image: String) -> String { Making.vmName(image) }
 
-    /// A new build. Nothing is downloaded or started yet.
-    public init(new name: String, _ options: BuildOptions, home: Home, store: any CredentialStore = Credentials.store(), program: URL = Programs.viy, checkText: @escaping @Sendable () throws -> Void = Builder.checkText, tell: @escaping @Sendable (Event) -> Void = { _ in }) throws {
-        self.name = name; self.home = home; self.store = store; self.program = program; self.tell = tell; self.checkText = checkText
+    /// A new build. Nothing is downloaded or started yet. A `user` that is given is kept in the credentials as `macos:<name>`: a build may go on days later.
+    public init(new name: String, _ options: BuildOptions, user: GuestAccount? = nil, home: Home, store: any CredentialStore = Credentials.store(), program: URL = Programs.viy, checkText: @escaping @Sendable () throws -> Void = Builder.checkText, tell: @escaping @Sendable (Event) -> Void = { _ in }) throws {
+        self.name = name; self.home = home; self.store = store; self.program = program; self.tell = Self.logged(Self.log(name, home), tell); self.checkText = checkText
         var options = options
         // Known from the beginning, and the same when the build goes on.
         if options.model == .v1, options.identity == nil { options.identity = NewIdentity(ecid: MachineIdentity.randomECID()) }
@@ -146,8 +140,11 @@ public final class Builder {
         }
         guard !home.names(.vms).contains(vmName) else { throw ViyError(.vmExists, "There is a VM named \"\(vmName)\", which the build needs.", hint: "Delete it or choose another name.") }
         if !options.automatic {} else if let file = options.accountFile { _ = try GuestAccount(file: file) } else {
-            let account = "macos:\(name)"
-            if let c = try store.read(account) { _ = try Self.account(c, account) } else {
+            let account = options.accountName ?? "macos:\(name)"
+            if let user {
+                try user.keep(account, store)
+                record.keptAccount = true
+            } else if options.accountName != nil { _ = try GuestAccount(store.find(account), named: account) } else if let c = try store.read(account) { _ = try GuestAccount(c, named: account) } else {
                 try Self.makeAccount(account, store)
                 record.madeAccount = true
             }
@@ -156,9 +153,35 @@ public final class Builder {
         try record.write(folder)
     }
 
+    /// What it has done so far, line by line, for `tail -f`. It goes away with the build.
+    public static func log(_ name: String, _ home: Home) -> URL { home.buildsFolder.appending(path: "\(name)/build.log") }
+    private static func logged(_ file: URL, _ tell: @escaping @Sendable (Event) -> Void) -> @Sendable (Event) -> Void {
+        let shown = Mutex(-10)
+        return { e in
+            let line: String? = shown.withLock { shown in
+                switch e {
+                case .stage(let s, let n, let all): shown = -10; return "[\(n)/\(all)] \(s.title)"
+                case .note(let t): shown = -10; return "      \(t)"
+                case .progress(let p):
+                    let percent = Int(p * 100)
+                    guard percent >= shown + 10 else { return nil }
+                    shown = percent; return "      \(percent)%"
+                }
+            }
+            if let line { append("\(Date().formatted(.iso8601.timeZone(separator: .omitted).time(includingFractionalSeconds: false)))  \(line)\n", to: file) }
+            tell(e)
+        }
+    }
+    private static func append(_ text: String, to file: URL) {
+        let fd = open(file.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return }
+        Data(text.utf8).withUnsafeBytes { _ = write(fd, $0.baseAddress, $0.count) }
+        close(fd)
+    }
+
     /// A build that has stopped half-way.
     public init(existing name: String, home: Home, store: any CredentialStore = Credentials.store(), program: URL = Programs.viy, checkText: @escaping @Sendable () throws -> Void = Builder.checkText, tell: @escaping @Sendable (Event) -> Void = { _ in }) throws {
-        self.name = name; self.home = home; self.store = store; self.program = program; self.tell = tell; self.checkText = checkText
+        self.name = name; self.home = home; self.store = store; self.program = program; self.tell = Self.logged(Self.log(name, home), tell); self.checkText = checkText
         try Home.check(name: name)
         guard let r = BuildRecord.read(home.buildsFolder.appending(path: name)) else { throw ViyError(.vmNotFound, "No build of \"\(name)\".", hint: "See: viy image list") }
         record = r
@@ -183,25 +206,20 @@ public final class Builder {
     public static func canSetUp(_ major: Int) -> Bool { (try? checkFirstStart(major)) != nil }
     static func checkFirstStart(_ major: Int) throws { if major < 27 { _ = try Recipe.setup(major: major) } }
 
-    private static func account(_ c: Credential, _ name: String) throws -> GuestAccount {
-        guard let user = c.fields["login"], let password = c.fields["password"] else { throw ViyError(.credentialNotFound, "The account \"\(name)\" needs login and password.", hint: "Set them: viy credentials set \(name)") }
-        let a = GuestAccount(user: user.reveal(), password: password)
-        try a.check()
-        return a
-    }
     private static func makeAccount(_ name: String, _ store: any CredentialStore) throws {
         let new = GuestAccount.made()
         try store.write(name, Credential(fields: ["login": Secret(new.user), "password": new.password]))
     }
     /// Before the long stages, not after them. A made account that is gone is made again while no machine has that user yet.
-    private func checkAccount() throws {
+    func checkAccount() throws {
         guard record.options.automatic, !Set(record.done).isSuperset(of: record.stages.filter { [.firstStart, .tools, .accessibility].contains($0) }) else { return }
-        if record.options.accountFile == nil, record.madeAccount, !record.done.contains(.firstStart), !home.names(.vms).contains(vmName), try store.read("macos:\(name)") == nil { try Self.makeAccount("macos:\(name)", store) }
+        if record.madeAccount, !record.done.contains(.firstStart), !home.names(.vms).contains(vmName), try store.read("macos:\(name)") == nil { try Self.makeAccount("macos:\(name)", store) }
         _ = try account()
     }
     private func account() throws -> GuestAccount {
         if let file = record.options.accountFile { return try GuestAccount(file: file) }
-        return try Self.account(store.find("macos:\(name)"), "macos:\(name)")
+        let own = record.options.accountName ?? "macos:\(name)"
+        return try GuestAccount(store.find(own), named: own)
     }
 
     private func lock() throws -> VMLock {
@@ -232,6 +250,7 @@ public final class Builder {
                 let left = home.names(.vms).contains(vmName) ? " The VM \(vmName) is left as it is: viy show \(vmName)." : ""
                 e.hint = [e.hint, "Go on: \(record.command) \(name) --continue. Give it up: \(record.command) \(name) --discard." + left].compactMap { $0 }.joined(separator: " ")
                 record.error = e; try? record.write(folder)
+                Self.append("failed: \(e.message)\n", to: Self.log(name, home))
                 throw e
             }
             record.done.append(stage)
@@ -244,13 +263,18 @@ public final class Builder {
     }
     private static func away(_ folder: URL) -> ViyError { ViyError(.badRequest, "\(folder.path) is not there. Its disk may be disconnected.", hint: "Connect the disk with this folder.") }
 
+    /// The account that was given on standard input for a build stays after it: nobody can tell whether it is still the same one, and ViyVM can't make it anew.
+    public var accountLeft: String? { record.keptAccount == true && (try? store.read("macos:\(name)")) != nil ? "macos:\(name)" : nil }
+
     /// Throws away a build and its VM. The IPSW file stays.
     public func discard() throws {
         let lock = try lock()
         if let far = record.options.machine?.folder, !FileManager.default.fileExists(atPath: far.path) { throw Self.away(far) }
         try removeVM()
         if work != folder { try? FileManager.default.removeItem(at: work) }
-        if record.madeAccount { try? store.remove("macos:\(name)") }
+        let account = "macos:\(name)"
+        // Somebody may have put another one there meanwhile.
+        if record.madeAccount, let c = try? store.read(account), GuestAccount.isMade(c) { try? store.remove(account) }
         let gone = home.buildsFolder.appending(path: ".deleted-\(UUID().uuidString)")
         try FileManager.default.moveItem(at: folder, to: gone)
         lock.release()
@@ -330,6 +354,7 @@ public final class Builder {
     /// so that a person can go past a screen that the recipe does not know.
     private func inGuest(goOn: Bool = false, keep: Bool = true, _ body: (GuestDriver, Bool) throws -> Void) throws {
         let d = Quiet(home: home, name: vmName, program: program) { [weak self] in self?.note($0) }
+        d.account = try? account()
         let vm = place.appending(path: vmName), running = goOn && home.names(.vms).contains(vmName) && VMLock.isHeld(vm)
         if running { try d.connect() } else {
             try removeVM()
@@ -388,7 +413,7 @@ public final class Builder {
         b.meta.origin = origin
         // The stage before this one has compared it with what the guest tools say.
         if record.options.automatic { b.meta.accessibility = record.options.accessibility }
-        if record.options.automatic, record.options.accountFile == nil { b.meta.macAccount = "macos:\(name)" }
+        if record.options.automatic, record.options.accountFile == nil { b.meta.macAccount = record.options.accountName ?? "macos:\(name)" }
         try b.save()
         if let machine = record.options.machine {
             b.config.display = (machine.display.width, machine.display.height)
@@ -418,11 +443,22 @@ public final class Builder {
     }
 }
 
+extension GuestAccount {
+    /// Into the credentials. One that is there already stays: another machine may have that user.
+    public func keep(_ name: String, _ store: any CredentialStore) throws {
+        guard try store.read(name) == nil else { throw Self.isThere(name) }
+        try store.write(name, credential)
+    }
+    public static func isThere(_ name: String) -> ViyError {
+        ViyError(.badRequest, "There is an account \"\(name)\" already.", hint: "It is used without --account. To take another user remove it first: viy credentials remove \(ShellWord.told(name))")
+    }
+}
+
 /// Passes what the driver says on to the build.
-private final class Quiet: GuestDriver {
+final class Quiet: GuestDriver {
     private let say: (String) -> Void
     init(home: Home, name: String, program: URL, say: @escaping (String) -> Void) { self.say = say; super.init(home: home, name: name, program: program) }
-    override func log(_ text: String) { say(text) }
+    override func log(_ text: String) { say(hidden(text)) }
 }
 
 /// Progress from other threads, into the record and out.

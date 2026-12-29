@@ -1,13 +1,15 @@
 # Agents
 
-`viy mcp` serves the tools for agents over MCP, on standard input and output. The server works on this Mac; into the VM go only the
-guest tools.
+`viy mcp` serves the tools for agents over MCP, on standard input and output. The server works on your
+Mac, which may be your personal one. The [guest tools](guest-tools.md) are something else: they work only inside a VM, and nothing of them
+is needed on the Mac.
 
-> **Not for a personal Mac yet.** Without [rules](policy.md) an agent has no limits and nobody is asked. Inside a VM it can run any
-> command, also as root, and through `vm_copy`, recordings and screenshots it reads and writes files of this Mac with your rights. It
-> can also type every account that is saved in ViyVM. Rules can forbid that or ask you first, but they are no wall for an agent that has
-> a shell on this Mac. The same holds for every Mac that is [added](macs.md). Use Macs for tests, with accounts for tests. Work on
-> security comes before version 1.
+> **Set [rules](policy.md) first.** Without them an agent has no limits and nobody is asked. Inside a VM it can run any command, also as
+> root, and through `vm_copy`, recordings and screenshots it reads and writes files of this Mac with your rights. It can also type every
+> account that is saved in ViyVM, so save only those that agents may use. Rules can forbid that or ask you first, but they are no wall for
+> an agent that has a shell on this Mac. The same holds for every Mac that is [added](macs.md). Work on security comes before version 1.
+>
+> A start for new VMs: `viy policy --new-vms --preset careful`
 
 ## Connect Claude Code
 
@@ -36,7 +38,8 @@ codex mcp add viy -- /Applications/ViyVM.app/Contents/Helpers/viy mcp
 | Tool | What for |
 |---|---|
 | `vm_list`, `vm_clone`, `vm_start`, `vm_stop`, `vm_delete` | Images and VMs. Images can't be deleted from here |
-| `vm_state` | Active and running applications, and a map of the windows that can be seen: frame, layer, visible part. `all` adds covered, minimized and hidden ones |
+| `vm_pause` | Holds a VM where it is, and lets it go on: see [Pausing](command-line.md#pausing) |
+| `vm_state` | IP address, active and running applications, and a map of the windows that can be seen: frame, layer, visible part. `all` adds covered, minimized and hidden ones |
 | `vm_changes` | Only what is different since the last look: windows, focus, elements |
 | `vm_screenshot`, `vm_input` | Picture, also into a file on this Mac; mouse and keyboard, clicks by element, pasting, open and save panels, waits between actions. Pictures, coordinates and waits for a still screen work in every VM, also without guest tools and on the login screen |
 | `vm_record` | Film of the screen into a file on this Mac |
@@ -49,6 +52,7 @@ codex mcp add viy -- /Applications/ViyVM.app/Contents/Helpers/viy mcp
 | `vm_conditions` | Language, region, time zone, clock, free space, appearance and text size, and back: see [Conditions](conditions.md) |
 | `vm_system_changes` | `mark` before an installation, `changes` after it. For a removal compare with the mark from before the installation: see [What changed in the system](system-changes.md) |
 | `vm_update` | A newer macOS in the VM, also a beta: see [Updates of macOS](updates.md) |
+| `vm_debug_run`, `vm_debug_wait` | Build a scheme of an Xcode project on this Mac, run it in the VM, tell its output, exit code or crash. You are asked before the first build of a project: see [Builds from Xcode](xcode.md) |
 | `vm_make_test` | Writes a test from the work in this VM. Ask for it with the task, so that it is called before `vm_stop`: see [From the work of an agent to a test](make-test.md) |
 
 Each answer about a VM ends with the new events there, up to 20, each told once. With `changes: true`, `vm_input` and
@@ -75,7 +79,8 @@ One `vm_input` can go through several windows without a look in between:
 
 - `click` and `move` take an `element` (`name`, `role`, `id`, `value`, `row`, `scope`, or a `ref`) instead of `x` and `y`. They wait up
   to `ms`, 5 seconds without it, until the element is there, enabled, at rest and not covered, and then use the real mouse. A part of
-  a name counts only when the whole one has not come in a second. If several elements fit, those spelled exactly like the name win;
+  a name counts only when the whole one has not come in a second, and never when it turns the meaning around: "Allow" does not click
+  "Don’t Allow". If several elements fit, those spelled exactly like the name win;
   if that still leaves several, none is clicked and the answer lists them with their windows. This needs Accessibility in the VM;
   without it the answer says so at once.
 - A control without a name is found by the text that belongs to it, which lists show as `label "…"`; a name always wins over a label.
@@ -87,6 +92,8 @@ One `vm_input` can go through several windows without a look in between:
 - Notifications are in the scope `screen`, and a click on one opens what it is about. To close it, first move the pointer there, because
   only then it has its button: `{"action":"move","element":{"name":"Update found","scope":"screen"}}`, then click `Close` in the same scope.
   macOS 13, 15 and 26 do not tell about this button: there take a screenshot and click the cross in the corner by coordinates.
+- `type` presses the keys of the keyboard layout that is active in the VM, and macOS may
+  [correct what is typed](conditions.md#corrections-of-typed-text): `vm_conditions` with `textCorrections` false stops that.
 - `paste` enters a `text` of any language and length at once, through the clipboard of the VM, and gives the clipboard back what it
   held. `choose_file` gives a `path` in the VM to the open or save panel on the screen.
 - `wait` takes a condition of `vm_wait_for` as `for`, with `ms` as the limit, 10 seconds without it. When it does not come, the
@@ -107,10 +114,14 @@ A VM that was started by an older `viy` learns this when it is started again. So
 | `not_allowed` | A [rule](policy.md) of the person says no |
 | `not_approved` | The person was asked and said no, or nobody answered |
 | `person_in_control` | See below |
+| `vm_paused` | The VM stands still. `vm_pause` with `resume` lets it go on |
 | `mac_unavailable` | The [other Mac](macs.md) can't be reached, has another version, or nobody is logged in there |
 | `folder_closed` | macOS asks the person at the screen whether the program of the agent may read the disk with the VMs, or it was told no |
 
 An agent then goes on without it and tells the person what it needs. It does not look for another way to do the same.
+
+With `recovery` of `vm_start` a VM starts [macOS Recovery](command-line.md#macos-recovery), where only pictures, input by coordinates and waits
+for a text work.
 
 VMs and images on other Macs are called `studio/test-1` in every tool.
 

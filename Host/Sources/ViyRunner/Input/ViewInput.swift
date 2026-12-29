@@ -93,10 +93,12 @@ import ViyProtocol
 /// Runs jobs one after another, whoever asks.
 @MainActor final class ActionQueue {
     private var last: Task<Void, Never>?
+    /// Asked right before each job begins, because it may have waited for minutes. `always` is for jobs that begin also when this throws.
+    var mayBegin: () throws -> Void = {}
 
-    func run<T: Sendable>(_ job: @escaping @MainActor () async throws -> T) async throws -> T {
+    func run<T: Sendable>(always: Bool = false, _ job: @escaping @MainActor () async throws -> T) async throws -> T {
         let before = last
-        let task = Task { @MainActor in await before?.value; return try await job() }
+        let task = Task { @MainActor in await before?.value; if !always { try mayBegin() }; return try await job() }
         last = Task { _ = try? await task.value }
         return try await task.value
     }

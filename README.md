@@ -14,10 +14,13 @@ macOS, and libraries for tests in Swift (`ViyTest`) and Python (`viytest`).
 
 The name comes from Viy (pronounced “veey”), a creature from Ukrainian folklore that sees everything once its eyelids are lifted.
 
-> [!WARNING]
-> **Don't use the MCP server on a personal Mac.** No person has reviewed its security yet. Without asking anybody, an agent can run commands
-> as root in a VM, read and write files on your Mac, and type any account that is saved in ViyVM. [Rules](docs/guide/policy.md) can forbid
-> that or make it ask you, but they are no wall. Use a Mac and accounts that are only for tests. [What is known](SECURITY.md)
+**What goes where.** `ViyVM.app`, `viy` and the MCP server are for your own Mac, a personal one too. The guest tools are only for the inside
+of a VM: never install them on your Mac.
+
+> [!IMPORTANT]
+> **Set [rules](docs/guide/policy.md) before you connect an agent.** Without them the MCP server asks nobody: an agent can run commands as root
+> in a VM, read and write files on your Mac with your rights, and type any account that is saved in ViyVM. The rules are no wall for an agent
+> that also has a shell on this Mac, and no person has reviewed the security yet. [What is known](SECURITY.md)
 
 ViyVM is in active development and may change a lot.
 
@@ -28,12 +31,14 @@ ViyVM is in active development and may change a lot.
 - **[Images](docs/guide/images.md).** One command makes an image of macOS 13, 14, 15, 26 or 27 from Apple's installer, with a user, guest
   tools and settings for testing. Each task then gets a clone of it. A [registry](docs/guide/registry.md) of your own shares images between
   your Macs.
-- **[Agents](docs/guide/agents.md).** 26 tools: windows and events, input, commands, files, recording. With Accessibility an agent also reads
+- **[Agents](docs/guide/agents.md).** 29 tools: windows and events, input, commands, files, recording. With Accessibility an agent also reads
   the elements of windows, clicks them by name and waits for changes instead of pausing. [Rules](docs/guide/policy.md) say what it may do, a
   [journal](docs/guide/journal.md) what it did, and [`viy usage`](docs/guide/usage.md) how much time and how many tokens that took.
 - **UI tests without AI,** in [Swift](docs/guide/ui-tests.md) or [Python](docs/guide/python-tests.md). ViyVM can
   [write one](docs/guide/make-test.md) from what an agent did. [One command](docs/guide/test-runs.md) runs them on several versions of
   macOS, also on [other Macs](docs/guide/macs.md) of yours, and makes one report.
+- **[Builds from Xcode](docs/guide/xcode.md).** One command builds a scheme on this Mac, runs it in a VM and tells its output, exit code, or
+  crash with file and line. No breakpoints.
 - **What tests need around them.** [Conditions](docs/guide/conditions.md) such as the language, the clock or a full disk;
   [what an installer changed](docs/guide/system-changes.md) in the system; [updates of an application](docs/guide/app-updates.md) from its old
   versions; a start from a [saved desktop](docs/guide/saved-start.md) in seconds.

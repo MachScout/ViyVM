@@ -23,14 +23,79 @@ import ViyProtocol
         #expect { try actions(words) } throws: { ($0 as? ViyError)?.code == .badRequest }
     }
 
+    @Test func theUserOfANewMachineComesInThreeWays() throws {
+        func source(_ words: [String], _ input: String = "", _ warn: (String) -> Void = { _ in }) throws -> UserOptions.Source {
+            let c = try #require(try Viy.parseAsRoot(["create", "v", "--ipsw", "14", "--auto"] + words) as? Create), p = Pipe()
+            try p.fileHandleForWriting.write(contentsOf: Data(input.utf8)); try p.fileHandleForWriting.close()
+            return try c.new.user.read(input: p.fileHandleForReading, warn: warn)
+        }
+        guard case .usual = try source([]) else { Issue.record("not the usual one"); return }
+        guard case .named("work") = try source(["--credentials", "work"]) else { Issue.record("not by name"); return }
+        guard case .typed(let a) = try source(["--account", "-"], #"{"user": "me", "password": "hunter2"}"#) else { Issue.record("not from the input"); return }
+        #expect(a.user == "me" && a.password.reveal() == "hunter2")
+        let f = FileManager.default.temporaryDirectory.appending(path: "viy-user-\(UUID().uuidString).json"); defer { try? FileManager.default.removeItem(at: f) }
+        try Data("{}".utf8).write(to: f); chmod(f.path, 0o644)
+        var said: [String] = []
+        guard case .file(let g) = try source(["--account", f.path], "", { said.append($0) }) else { Issue.record("not the file"); return }
+        #expect(g.path == f.path && said.count == 1 && said[0].contains("chmod 600"))
+        #expect { _ = try source(["--account", "-"], "hunter2") } throws: { $0 is ViyError && !"\($0)".contains("hunter2") }
+        for words in [["create", "v", "--ipsw", "14", "--account", "-"], ["create", "v", "--ipsw", "14", "--auto", "--account", "-", "--credentials", "a"], ["image", "import", "/a", "b", "--credentials", "a"], ["image", "import", "/a", "b", "--accessibility"]] {
+            #expect(throws: (any Error).self) { try Viy.parseAsRoot(words) }
+        }
+        #expect((try Viy.parseAsRoot(["image", "import", "/a", "b", "--install-tools", "--credentials", "a"]) as? ImageCommand.Import)?.user.credentials == "a")
+    }
+
     @Test func onlyOneIdentityChoice() throws {
         #expect(throws: (any Error).self) { try Viy.parseAsRoot(["clone", "a", "b", "--new-identity", "--ecid", "0x1"]) }
         #expect((try Viy.parseAsRoot(["clone", "a", "b", "--ecid", "0x1", "--json"]) as? Clone)?.common.json == true)
     }
 
+    /// And what was not told is not marked as told.
+    @Test func aProgramIsNotRemindedOfAPassword() throws {
+        for json in [false, true] {
+            let c = try #require(try Viy.parseAsRoot(["clone", "a", "b"] + (json ? ["--json"] : [])) as? Clone)
+            var asked = 0
+            #expect(c.common.accountNote("b") { _, _ in asked += 1; return "note" } == (json ? nil : "note") && asked == (json ? 0 : 1))
+        }
+    }
+
+    /// A file with the same values would otherwise take the rules away.
+    @Test func importingAsksBeforeARuleIsLost() throws {
+        let plain = Credential(fields: ["password": Secret("x")]); var ruled = plain; ruled.confirm = true
+        let store = InMemoryCredentialStore(["a": plain, "b": ruled]); var asked: [String] = []
+        #expect(throws: ViyError.self) { try CredentialsCommand.Import.save(["a": ruled, "b": plain, "c": plain], store) { asked.append($0); throw ViyError(.userRefused, "no") } }
+        #expect(asked == ["b"] && store.read("a") == plain && store.read("b") == ruled && store.read("c") == nil)
+        try CredentialsCommand.Import.save(["a": ruled, "b": plain], store) { _ in }
+        #expect(store.read("a") == ruled && store.read("b") == plain)
+    }
+
+    @Test func anAccountInUseIsNotRemoved() throws {
+        let t = Home(url: FileManager.default.temporaryDirectory.appending(path: "viy-use-\(UUID().uuidString.prefix(8))")); defer { try? FileManager.default.removeItem(at: t.url) }
+        func refused(_ a: String, _ u: AccountUse?, login: String = "me@example.com") -> Bool { do { try CredentialsCommand.Remove.check(a, mayBeUser: MacAccount.mayBeUser(a, Credential(fields: ["login": Secret(login)])), u); return false } catch { return true } }
+        #expect(refused("macos:a", nil) && refused("mail", nil), "nobody could look")
+        #expect(refused("macos:a", AccountUse(t, known: ["macos:a"])) && !refused("mail", AccountUse(t, known: ["mail"])) && refused("work", AccountUse(t, known: ["work"]), login: "ann"), "the folder is away")
+        try FileManager.default.createDirectory(at: t.url, withIntermediateDirectories: true)
+        #expect(!refused("macos:a", AccountUse(t, known: ["macos:a"])))
+        try FileManager.default.createDirectory(at: t.buildsFolder.appending(path: "a"), withIntermediateDirectories: true)
+        #expect(refused("macos:a", AccountUse(t, known: ["macos:a"])))
+    }
+
+    @Test func whereAnAccountMayGo() throws {
+        func changed(_ words: [String], _ old: Credential) throws -> Credential { try #require(try Viy.parseAsRoot(["credentials", "set", "a"] + words) as? CredentialsCommand.Set).changed(old, []) { _ in Issue.record("asked for a value"); return "" } }
+        let old = Credential(fields: ["password": Secret("x")]), bound = try changed(["--site", "a.example", "--site", "*.b.example", "--app", "com.apple.Terminal", "--visible-field", "code", "--confirm"], old)
+        #expect(bound.binding.sites == ["https://*.b.example", "https://a.example"] && bound.binding.apps == ["com.apple.Terminal"] && bound.visibleFields == ["code"] && bound.confirm && bound.fields == old.fields)
+        #expect(try changed(["--allow-visible"], bound).binding == bound.binding, "what is not named stays")
+        #expect(try changed(["--anywhere", "--no-visible-fields", "--no-confirm"], bound) == old)
+        for bad in [["--anywhere", "--app", "a.b"], ["--no-visible-fields", "--visible-field", "x"]] { #expect(throws: (any Error).self) { try Viy.parseAsRoot(["credentials", "set", "a"] + bad) } }
+        #expect(throws: ViyError.self) { try changed(["--site", "x y"], old) }
+    }
+
     @Test func savedStateOptions() throws {
         #expect(try Viy.parseAsRoot(["save", "vm"]) is Save)
         #expect((try Viy.parseAsRoot(["clone", "a", "b", "--no-state"]) as? Clone)?.noState == true)
+        #expect(try Viy.parseAsRoot(["pause", "vm"]) is Pause && Viy.parseAsRoot(["resume", "vm"]) is Resume)
+        #expect((try Viy.parseAsRoot(["start", "a", "--recovery", "--wait"]) as? Start)?.recovery == true)
+        #expect(throws: (any Error).self) { try Viy.parseAsRoot(["start", "a", "--recovery", "--first-boot-account", "a.json"]) }
         #expect((try Viy.parseAsRoot(["start", "a", "--fresh"]) as? Start)?.fresh == true)
     }
 

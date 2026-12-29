@@ -8,7 +8,10 @@ import ViyNetwork
 private let finder = AppInfo(pid: 1, name: "Finder", bundleID: "com.apple.finder"), edit = AppInfo(pid: 2, name: "TextEdit", bundleID: "com.apple.TextEdit")
 
 /// Most stand-ins hold no secrets.
-extension WaitSource { func shown(_ e: ElementInfo) -> ElementInfo { e } }
+extension WaitSource {
+    func shown(_ e: ElementInfo) -> ElementInfo { e }
+    func keyboard() async -> Keyboard { .us }
+}
 
 @Suite @MainActor struct WaitTests {
     @MainActor final class World: WaitSource {
@@ -59,11 +62,49 @@ extension WaitSource { func shown(_ e: ElementInfo) -> ElementInfo { e } }
             s.found = r.text.map { s.output.contains($0) }
             return s
         }
-        func texts(in region: Rect?) async throws -> [RecognizedText] { screen.map { RecognizedText(text: $0, frame: Rect(x: 1, y: 2, width: 3, height: 4)) } }
+        /// The layout at each look; the last one stays.
+        var keyboards = [Keyboard.us], keyboardTakes = 0
+        func keyboard() async -> Keyboard { try? await Task.sleep(for: .milliseconds(keyboardTakes)); return keyboards.count > 1 ? keyboards.removeFirst() : keyboards[0] }
+        var unread: ViyError?, wasEnough: Bool?, blind: Rect?
+        func texts(in region: Rect?, enough: @escaping @Sendable ([RecognizedText]) -> Bool) async throws -> [RecognizedText] {
+            if let unread, blind == nil || blind == region { throw unread }
+            let all = read; wasEnough = enough(all); return all
+        }
+        private var read: [RecognizedText] { screen.map { RecognizedText(text: $0, frame: Rect(x: 1, y: 2, width: 3, height: 4)) } }
         func open(_ title: String) { let n = (windows?.count ?? 0) + 1; windows?.append(WindowInfo(id: "w\(n)", app: edit, title: accessibility ? title : nil, frame: Rect(x: 0, y: 0, width: 9, height: 9), layer: 0)) }
         func wait(_ c: WaitCondition..., mode: WaitRequest.Mode? = nil, timeout: Double = 0.3, since: String? = nil) async throws -> WaitResult {
             try await Waiter(source: self, interval: 0.05).wait(.init(conditions: c, mode: mode, timeout: timeout, since: since))
         }
+    }
+
+    @Test func aScreenThatWasNeverReadIsNotOneWithoutTheText() async throws {
+        let w = World(); w.unread = ViyError(.timeout, "busy")
+        await #expect(throws: ViyError(.timeout, "busy")) { try await w.wait(.init(.text, text: "x")) }
+        // Something else that came is an answer all the same.
+        #expect(try await w.wait(.init(.text, text: "x"), .init(.app, app: "Finder"), mode: .any).satisfied)
+        // Another part of the screen that was read says nothing about this one.
+        let left = Rect(x: 0, y: 0, width: 50, height: 50)
+        w.blind = left
+        await #expect(throws: ViyError(.timeout, "busy")) { try await w.wait(.init(.text, text: "hello"), .init(.text, text: "x", region: left)) }
+        await #expect(throws: ViyError(.timeout, "busy")) { try await w.wait(.init(.text, text: "y"), .init(.text, text: "x", region: left), mode: .any) }
+        // Without the first one it is a no all the same.
+        #expect(try await !w.wait(.init(.text, text: "y"), .init(.text, text: "x", region: left)).satisfied)
+        w.unread = nil
+        #expect(try await !w.wait(.init(.text, text: "x")).satisfied)
+    }
+
+    @Test func readingEndsWithTheLastTextThatIsWaitedFor() async throws {
+        let w = World(); w.screen = ["Hello", "World"]
+        #expect(try await w.wait(.init(.text, text: "hello"), .init(.text, text: "world")).satisfied && w.wasEnough == true)
+        _ = try await w.wait(.init(.text, text: "hello"), .init(.text, text: "moon"), timeout: 0)
+        #expect(w.wasEnough == false)
+        // One of them does for `any`, and then nothing is told about what is gone: the rest was not read.
+        #expect(try await w.wait(.init(.text, text: "moon"), .init(.text, text: "hello"), mode: .any, timeout: 0).found.map(\.condition) == [1] && w.wasEnough == true)
+        #expect(try await w.wait(.init(.text, gone: true, text: "moon"), .init(.text, text: "hello"), mode: .any, timeout: 0).found.map(\.condition) == [1] && w.wasEnough == true)
+        #expect(try await w.wait(.init(.text, gone: true, text: "moon"), .init(.text, text: "sun"), mode: .any, timeout: 0).found.map(\.condition) == [0] && w.wasEnough == false)
+        // Only all of the screen can tell that something is gone.
+        _ = try await w.wait(.init(.text, text: "hello"), .init(.text, gone: true, text: "world"), timeout: 0)
+        #expect(w.wasEnough == false)
     }
 
     @Test func networkIsWaitedFor() async throws {

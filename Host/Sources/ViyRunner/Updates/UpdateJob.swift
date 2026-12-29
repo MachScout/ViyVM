@@ -74,7 +74,7 @@ import ViyProtocol
                 guard silent < Limit.silent else { throw run.failed("The VM restarted and has said nothing for \(Int(silent / 60)) minutes.", hint: "See what its screen shows: viy screenshot <vm>") }
                 if silent > 5 { go(to: .restarting) }
                 // macOS writes the time that is left under its bar, and nothing else tells it.
-                if progress.phase == .restarting, run.clock.now - looked > 20 { looked = run.clock.now; let words = try? await desk.source.texts(in: nil); change { p in if let t = words?.first(where: { $0.text.contains("remaining") }) { p.note = t.text } } }
+                if progress.phase == .restarting, run.clock.now - looked > 20 { looked = run.clock.now; let words = try? await desk.source.texts(in: nil, enough: { $0.contains { $0.text.contains("remaining") } }); change { p in if let t = words?.first(where: { $0.text.contains("remaining") }) { p.note = t.text } } }
                 continue
             }
             let now = MacBuild(version: root.os ?? "", build: root.build)

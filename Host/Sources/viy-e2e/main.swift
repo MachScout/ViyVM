@@ -25,6 +25,11 @@ let more: [String: @Sendable (Home, String) throws -> Void] = [
     "lost-disk": lostDiskChecks,
     "link": linkChecks,
     "no-tools": noToolsChecks,
+    "debug": debugChecks,
+    "one-run": oneRunChecks,
+    "paused": pauseChecks,
+    "recovery": recoveryChecks,
+    "consent": consentChecks,
 ]
 
 @main struct Main {
@@ -35,7 +40,7 @@ let more: [String: @Sendable (Home, String) throws -> Void] = [
         let image = a.count > 1 ? a[1] : "sequoia"
         #if !DEBUG
         // A release build takes no accounts from a file: these would open the Keychain of the person. The last two need requests that it doesn't have.
-        if ["credentials", "no-tools", "permissions", "updates", "window", "policy"].contains(a.first) { print("FAILED \(a.first!): only with a debug build, scripts/build.sh"); exit(1) }
+        if ["credentials", "no-tools", "permissions", "updates", "window", "policy", "consent"].contains(a.first) { print("FAILED \(a.first!): only with a debug build, scripts/build.sh"); exit(1) }
         #endif
         do {
             // The first recognition of a new build is slow; it must not count against a scenario.

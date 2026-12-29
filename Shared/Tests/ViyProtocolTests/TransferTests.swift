@@ -69,6 +69,36 @@ import Testing
         #expect(names("out") == ["My App.app"])
     }
 
+    /// ~/Documents has such a rule.
+    @Test func aFolderThatNobodyMayDeleteIsCopied() async throws {
+        func chmod(_ words: String...) throws { let p = try Process.run(URL(filePath: "/bin/chmod"), arguments: words); p.waitUntilExit(); #expect(p.terminationStatus == 0) }
+        func rules(_ p: String) throws -> String {
+            let ls = Process(), out = Pipe(); ls.executableURL = URL(filePath: "/bin/ls"); ls.arguments = ["-lde", path(p)]; ls.standardOutput = out
+            try ls.run(); ls.waitUntilExit(); return String(decoding: out.fileHandleForReading.availableData, as: UTF8.self)
+        }
+        try FileManager.default.createDirectory(atPath: path("in/Documents/inner"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: folder.appending(path: "in/Documents/inner/f"))
+        let all = [path("in/Documents"), path("in/Documents/inner")]
+        for p in all { try chmod("+a", "everyone deny delete", p) }
+        try chmod("+a", "everyone deny delete,writeextattr", path("in/Documents")); try chmod("+a", "everyone allow list", path("in/Documents")); try chmod("+a", "group:_www deny delete", path("in/Documents"))
+        defer { for p in all + [path("out/Documents"), path("out/Documents/inner")] where FileManager.default.fileExists(atPath: p) { try? chmod("-N", p) } }
+        // The second one takes the place of the first, with a rule on the folder inside.
+        for replace in [false, true] {
+            let (sent, got) = await copy(path("in/Documents"), path("out/Documents"), replace: replace)
+            #expect(try sent.get() == got.get())
+            #expect(names("out") == ["Documents"] && names("out/Documents/inner") == ["f"])
+            let r = try rules("out/Documents")
+            #expect(!r.contains("everyone deny delete") && r.contains("deny writeextattr") && r.contains("allow list") && r.contains("_www deny delete"), "\(r)")
+        }
+        #expect(try rules("in/Documents").contains("deny delete"))
+        // The folder that is replaced has a file with a second name elsewhere, which keeps its rules.
+        try Data("x".utf8).write(to: folder.appending(path: "out/other")); #expect(link(path("out/other"), path("out/Documents/second")) == 0)
+        try chmod("+a", "everyone deny delete", path("out/other"))
+        defer { try? chmod("-RN", path("out")) }
+        #expect(try await copy(path("in/Documents"), path("out/Documents"), replace: true).got.get().kind == .tree)
+        #expect(try rules("out/other").contains("everyone deny delete"))
+    }
+
     /// What an installer has put into /Applications can't be moved by the user. Here a rule of the folder says no.
     @Test func whatMayNotBeMovedStaysAsItWas() async throws {
         for d in ["in/tree", "out/tree"] { try FileManager.default.createDirectory(atPath: path(d), withIntermediateDirectories: true) }

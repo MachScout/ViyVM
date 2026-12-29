@@ -77,7 +77,7 @@ extension Home {
     /// Films, pictures and records of packets may go into the folder `recordings`.
     public func protectedPlaces(support: URL = Home.defaultURL, programs: [URL] = Programs.own) throws -> [HostPath] {
         let own = ["images", "vms", "builds", "run", "journal", Self.policyName, "settings.json"].map { url.appending(path: $0) }
-        return try (own + folders + [support.appending(path: "settings.json"), ShareList.file(support)] + programs).map { try HostPath($0.path) }
+        return try (own + folders + [support.appending(path: "settings.json"), XcodeProject.folder(support), ShareList.file(support)] + programs).map { try HostPath($0.path) }
     }
 
     // MARK: Folders of a rule

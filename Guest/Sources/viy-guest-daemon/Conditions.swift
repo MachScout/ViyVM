@@ -6,7 +6,7 @@ import notify
 /// Language, time, free space: what an application finds around it.
 enum Conditions {
     static let desk = ConditionDesk(MacConditions())
-    static let part = Part(can: [.conditions], handlers: [
+    static let part = Part(can: [.conditions, .textCorrections], handlers: [
         "conditions.get": { try JSONValue(encoding: ConditionResult(state: desk.state(now: ($0.decode() as ConditionRequest).now))) },
         "conditions.set": { p in
             let r: ConditionRequest = try p.decode()

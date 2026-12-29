@@ -31,19 +31,20 @@ struct Machine: Identifiable, Equatable, Sendable {
     var needsSetup = false
     var id: String { trouble == nil || trouble == .making ? name : "\(folder ?? "")/\(name)" }
 
-    enum Main: Equatable { case start, show, hide, details, none }
+    enum Main: Equatable { case start, resume, show, hide, details, none }
 
     var main: Main {
         if trouble != nil { return .details }
         return switch state {
         case .stopped, .saved: .start
+        case .paused: .resume
         case .starting, .running, .guestReady: windowShown ? .hide : .show
         case .stopping, .saving: .none
         case .failed: .details
         }
     }
     var runs: Bool { !state.isOff }
-    var canStop: Bool { [.running, .guestReady].contains(state) }
+    var canStop: Bool { [.running, .guestReady, .paused].contains(state) }
     /// Copying and deleting need the files of the VM to be still.
     var isStill: Bool { !runs && trouble == nil }
     var asksBeforeStop: Bool { state != .guestReady || busy }
@@ -60,6 +61,7 @@ struct Machine: Identifiable, Equatable, Sendable {
         case .stopped: needsSetup ? tr("Needs setup") : tr("Off")
         case .saved: tr("Saved")
         case .saving: tr("Saving…")
+        case .paused: personInControl ? tr("Paused · you are in control") : tr("Paused")
         case .starting: tr("Starting…")
         case .running: tr("Running · waiting for guest tools")
         case .guestReady: personInControl ? tr("Ready · you are in control") : tr("Ready")

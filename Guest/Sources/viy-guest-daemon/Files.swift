@@ -10,7 +10,7 @@ enum Files {
         guard r.path.hasPrefix("/") || r.path.hasPrefix("~/") else { throw ViyError(.badRequest, "Give the whole path in the VM, not \"\(r.path)\".") }
         let words = String(decoding: try JSONEncoder().encode(r), as: UTF8.self)
         // Ends when the host closes the connection; the limit is for a copy that hangs.
-        let run = try UserProcess.run([program, "--transfer", words], timeout: 6 * 3600)
+        let run = try UserProcess.run([program, "--transfer", words], timeout: 6 * 3600, key: r.token)
         guard let a = try? JSONDecoder().decode(Outcome.self, from: Data(run.output.utf8)) else { throw ViyError(.internalError, "The copy failed: \(run.errors.prefix(300))") }
         if let e = a.error { throw e }
         return try JSONValue(encoding: a.sum)

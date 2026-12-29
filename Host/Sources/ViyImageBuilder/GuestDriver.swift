@@ -8,6 +8,12 @@ open class GuestDriver {
     public private(set) var client: VMClient!
     /// The `viy` that runs the VM.
     let program: URL
+    /// ViyVM made the machine, so nothing but its own windows can be there. In an imported one applications may open at the login.
+    public var isOurs = true
+
+    /// The user of the VM, once somebody works with it: errors and the log don't tell its values.
+    public var account: GuestAccount?
+    func hidden(_ text: String) -> String { account?.hidden(in: text) ?? text }
 
     public init(home: Home, name: String, program: URL = Programs.viy) { self.home = home; self.name = name; self.program = program }
 
@@ -37,7 +43,7 @@ open class GuestDriver {
         log("deleted")
     }
 
-    public func failed(_ why: String) -> ViyError { ViyError(.timeout, "\(why); screen in \(keepPicture())") }
+    public func failed(_ why: String) -> ViyError { ViyError(.timeout, "\(hidden(why)); screen in \(keepPicture())") }
 
     // MARK: Screen and input
 
@@ -55,7 +61,7 @@ open class GuestDriver {
         try Self.patiently(tell: { log("this Mac can't read the screen now, trying again") }, late: { blind += $0 }) {
             let picture = try screenshot(.init(region: region))
             return drawnOut ? Self.drawnOut(picture) : picture
-        } read: { try TextRecognizer.shared.read($0) }.map { t in
+        } read: { max($0.width, $0.height) > 1280 ? try TextRecognizer.shared.readClosely($0) : try TextRecognizer.shared.read($0) }.map { t in
             var t = t
             if let region { t.frame.x += region.x; t.frame.y += region.y }
             return t
@@ -104,7 +110,7 @@ open class GuestDriver {
             if let now = try? texts() { seen = now; if let found = try check(now) { log("\(what): yes"); return found } }
             usleep(250_000)
         } while Date() < end.addingTimeInterval(blind - before)
-        throw ViyError(.timeout, "\(what): not in \(seconds) s; screen in \(keepPicture()); text: \(seen.map(\.text).joined(separator: " | ").prefix(600))")
+        throw ViyError(.timeout, "\(what): not in \(seconds) s; screen in \(keepPicture()); text: \(hidden(seen.map(\.text).joined(separator: " | ")).prefix(600))")
     }
 
     public func until<T>(_ what: String, _ seconds: Double, _ check: () throws -> T?) throws -> T {
@@ -212,6 +218,7 @@ open class GuestDriver {
 
     /// An image starts with an empty desktop.
     public func noWindows(after seconds: UInt32 = 0) throws {
+        guard isOurs else { return }
         // Applications of the last session open a few seconds after the desktop.
         sleep(seconds)
         let left = try status().windows?.filter { $0.layer == 0 } ?? []

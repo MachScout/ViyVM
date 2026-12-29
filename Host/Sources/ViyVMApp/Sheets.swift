@@ -267,7 +267,7 @@ struct ImagesSheet: View {
         .alert(tr("Delete the image “%1” permanently?", deleting?.name ?? ""), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { i in
             Button(tr("Delete Permanently"), role: .destructive) { Task { await machines.delete(.images, i.name) } }
             Button(tr("Cancel"), role: .cancel) {}.keyboardShortcut(.defaultAction)
-        } message: { _ in Text(tr("Machines made from it will stay. This can't be undone.")) }
+        } message: { _ in Text(tr("Machines made from it will stay. This can't be undone. The password of its user stays in Passwords.")) }
         .alert(tr("Discard the build “%1”?", discarding?.name ?? ""), isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }), presenting: discarding) { b in
             Button(tr("Discard"), role: .destructive) { Task { await machines.discardBuild(b.name) } }
             Button(tr("Cancel"), role: .cancel) {}.keyboardShortcut(.defaultAction)

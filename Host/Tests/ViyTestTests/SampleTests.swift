@@ -23,9 +23,9 @@ import ViyProtocol
         }
         struct Tree: Decodable { var elements: [JSONValue]; var screen: Rect; var windows: [WindowInfo]; var names: [String] }
         struct Lines: Decodable { var elements: [JSONValue]; var windows: [WindowInfo]; var events: [VMEvent]; var connections: [NetworkConnection]; var lookups: [NetworkLookup] }
-        struct Condition: Decodable { var language, region, timeZone, time: String?; var everywhere: Bool?; var freeSpace: Int?; var appearance: Appearance?; var accent: AccentColor?; var textSize: TextSize?; var moreContrast, lessMotion, lessTransparency: Bool? }
+        struct Condition: Decodable { var language, region, timeZone, time: String?; var everywhere: Bool?; var freeSpace: Int?; var appearance: Appearance?; var accent: AccentColor?; var textSize: TextSize?; var textCorrections, moreContrast, lessMotion, lessTransparency: Bool? }
         var texts: [[String]]; var cases: [Case]; var lines: Lines; var trees: [Tree]
-        var conditions: [[Condition]]; var languages: [[String?]]; var condition_steps: [ConditionStep]; var system_changes: [SystemChange]
+        var conditions: [[Condition]]; var languages: [[String?]]; var condition_steps: [ConditionStep]; var system_changes: [SystemChange]; var results: [ExecResult]
     }
     static let cases = try! JSONDecoder().decode(Cases.self, from: Data(contentsOf: folder.appending(path: "cases.json")))
     static let answers = (try? JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: folder.appending(path: "answers.json")))) ?? [:]
@@ -87,6 +87,12 @@ import ViyProtocol
         return .object(out)
     }
 
+    /// What a command left, as a test gets it.
+    static func result(_ r: ExecResult) -> JSONValue {
+        let r = r.ran
+        return .array([.int(Int64(r.status)), .string(r.output), .string(r.errors), .bool(r.timedOut), r.asked.map(JSONValue.string) ?? .null, r.hint.map(JSONValue.string) ?? .null])
+    }
+
     static func texts() -> JSONValue {
         .array(cases.texts.map { t in .array([.bool(TextMatch.whole(t[1]).fits(t[0])), .bool(TextMatch.part(t[1]).fits(t[0])), .bool(AppInfo(pid: 1, name: t[0]).isCalled(t[1]))]) })
     }
@@ -139,6 +145,7 @@ import ViyProtocol
             if let v = c.appearance { return .appearance(v) }
             if let v = c.accent { return .accent(v) }
             if let v = c.textSize { return .textSize(v) }
+            if let v = c.textCorrections { return .textCorrections(v) }
             if let v = c.moreContrast { return .moreContrast(v) }
             if let v = c.lessMotion { return .lessMotion(v) }
             return .lessTransparency(c.lessTransparency!)
@@ -154,7 +161,7 @@ import ViyProtocol
     @Test func theAnswersAreStillTheSame() async throws {
         var now: [String: JSONValue] = ["texts": Self.texts(), "words": Self.words(), "lines": try Self.lines(), "trees": .array(try Self.cases.trees.map(Self.tree)),
                                       "conditions": .array(try Self.cases.conditions.map(Self.conditions)), "languages": .array(try Self.cases.languages.map(Self.language)),
-                                      "condition_steps": .array(Self.cases.condition_steps.map { .string($0.line) }), "system_changes": .array(Self.cases.system_changes.map { .string($0.line) })]
+                                      "condition_steps": .array(Self.cases.condition_steps.map { .string($0.line) }), "system_changes": .array(Self.cases.system_changes.map { .string($0.line) }), "results": .array(Self.cases.results.map(Self.result))]
         now["cases"] = .object(try await withThrowingTaskGroup(of: (String, JSONValue).self) { group in
             for c in Self.cases.cases { group.addTask { (c.name, try await Self.answer(c)) } }
             return try await group.reduce(into: [:]) { $0[$1.0] = $1.1 }

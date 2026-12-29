@@ -18,8 +18,13 @@ public struct StartOptions: Sendable {
     public var fresh: Bool
     /// Take the network through this process, for rules and a log.
     public var network: Bool
-    public init(readOnlyDisks: [URL] = [], firstBootAccount: FirstBootAccount? = nil, showWindow: Bool = false, fresh: Bool = false, network: Bool = false) {
-        self.fresh = fresh; self.network = network
+    /// Folders for this run only, beside those in the settings.
+    public var shares: [SharedFolder] = []
+    /// Start macOS Recovery instead of macOS.
+    public var recovery: Bool
+    public init(readOnlyDisks: [URL] = [], firstBootAccount: FirstBootAccount? = nil, showWindow: Bool = false, fresh: Bool = false, network: Bool = false, shares: [SharedFolder] = [], recovery: Bool = false) {
+        self.shares = shares
+        self.fresh = fresh; self.network = network; self.recovery = recovery
         self.readOnlyDisks = readOnlyDisks; self.firstBootAccount = firstBootAccount; self.showWindow = showWindow
     }
 }
@@ -50,14 +55,16 @@ public struct FirstBootAccount: Decodable, Sendable {
     let width, height: Int
     /// Pixels for each point, both ways.
     private let density: Int
-    private(set) var state = VMState.starting { didSet { if state != oldValue { log("state \(state.rawValue)"); onState(state); screenWindow.update() } } }
+    private let power = Power()
+    private(set) var state: VMState { get { power.state } set { power.state = newValue } }
     /// Called with nil after the guest shut down, or with why the VM ended.
     var onEnd: (ViyError?) -> Void = { _ in }
     var onState: (VMState) -> Void = { _ in }
 
     private let vm: VZVirtualMachine
     private let configuration: VZVirtualMachineConfiguration
-    private let extraDisks: Bool
+    private let extraDisks, extraShares: Bool
+    private let addresses: AddressFinder
     let screenWindow: ScreenWindow
     private(set) var control = Control()
     private var agentActed = ContinuousClock.now
@@ -81,6 +88,7 @@ public struct FirstBootAccount: Decodable, Sendable {
     let guest: GuestHub
     /// Nil without network control.
     let network: NetworkControl?
+    private let oldNames: OldNames
 
     init(_ bundle: VMBundle, options: StartOptions = .init()) throws {
         let readOnlyDisks = options.readOnlyDisks
@@ -93,9 +101,11 @@ public struct FirstBootAccount: Decodable, Sendable {
         if saved, kept == nil, options.network {
             throw ViyError(.badRequest, "\"\(bundle.name)\" was saved without network control, and goes on only with the network it had.", hint: "Start it, shut it down, and start it with --net; or forget the state with --fresh.")
         }
+        oldNames = OldNames(guest)
         network = options.network || kept != nil || !saved && bundle.meta.extras?.network == .control ? try NetworkControl(rules: kept ?? NetworkRules(), guest: guest) : nil
-        configuration = try bundle.configuration(readOnlyDisks: readOnlyDisks, network: network?.attachment)
-        extraDisks = !readOnlyDisks.isEmpty
+        configuration = try bundle.configuration(readOnlyDisks: readOnlyDisks, network: network?.attachment, shares: options.shares)
+        extraDisks = !readOnlyDisks.isEmpty; extraShares = !options.shares.isEmpty
+        addresses = AddressFinder(guest: guest, mac: bundle.config.macAddress)
         vm = VZVirtualMachine(configuration: configuration)
         let view = GuestView(frame: NSRect(x: 0, y: 0, width: width, height: height))
         view.virtualMachine = vm
@@ -108,35 +118,62 @@ public struct FirstBootAccount: Decodable, Sendable {
         input = ViewInput(view: view, window: window, width: width, height: height)
         super.init()
         vm.delegate = self
+        power.onChange = { [weak self] in log("state \($0.rawValue)"); self?.onState($0); self?.screenWindow.update() }
+        power.machine = .init(pause: { [weak self] in try await self?.holdMachine() }, resume: { [weak self] in try await self?.letMachineGoOn() })
+        queue.mayBegin = { [weak self] in if self?.state == .paused { throw Paused.refusal } }
         guest.onChange = { [weak self] in self?.guestChanged() }
         guest.onProven = { [weak self] in self?.bundle.meta.provenTools = true; self?.keepMeta() }
         input.mayAct = { [weak self] in Control.trusted || self?.control.held != true }
         screenWindow.attach(self)
     }
 
+    /// Set until the guest tools call: then somebody has restarted the VM into macOS.
+    private(set) var inRecovery = false
+    /// macOS Recovery has drawn its first screen.
+    var onRecovery: () -> Void = {}
+    static let recoveryRefusal = ViyError(.guestNotConnected, "This VM is in macOS Recovery, where there are no guest tools.",
+                                          hint: "Pictures, input by coordinates and waits for a text work there. To get back to macOS stop the VM and start it again.")
+
+    private func watchRecovery() async {
+        let began = ContinuousClock.now
+        let there = await RecoveryScreen.appears(runs: { [self] in state == .running }, over: { [self] in ended || !inRecovery || began.duration(to: .now) > .seconds(300) }) { [self] in try? await texts(in: nil).map(\.text) }
+        if there { log("macOS Recovery shows its screen"); onRecovery() }
+    }
+
     func start(_ options: StartOptions = .init()) async throws {
         let saved = SavedState(bundle)
+        if options.recovery {
+            guard options.firstBootAccount == nil else { throw ViyError(.badRequest, "macOS Recovery creates no account.", hint: "Start macOS first, without --recovery.") }
+            guard !saved.exists || options.fresh else {
+                throw ViyError(.badRequest, "\"\(bundle.name)\" has a saved state, and macOS Recovery can't start beside it.", hint: "Start it, shut it down, and start it with --recovery; or forget the state with --fresh.")
+            }
+        }
         saved.clean()
         do {
             if saved.exists, !options.fresh {
                 guard !extraDisks, options.firstBootAccount == nil else {
                     throw ViyError(.badRequest, "\"\(bundle.name)\" has a saved state, which goes on only with the devices it had.", hint: "Start it without the extra disk, or with --fresh to forget the state.")
                 }
+                guard !extraShares else {
+                    throw ViyError(.badRequest, "\"\(bundle.name)\" has a saved state, which goes on only with the shared folders it had.", hint: "Start it without --share, or with --fresh to forget the state.")
+                }
                 try await whenThereIsRoom { try await saved.resume(vm) }
                 log("resumed the saved state")
-                clockIsLate = true; networkIsLate = true
+                clockIsLate = true; networkIsLate = true; addresses.confirmed = false
             } else {
                 let o = VZMacOSVirtualMachineStartOptions()
                 if let account = options.firstBootAccount { try account.apply(to: o) }
+                o.startUpFromMacOSRecovery = options.recovery; inRecovery = options.recovery
                 try await whenThereIsRoom { try await saved.forget { try await vm.start(options: o) } }
             }
         } catch let e as ViyError { throw e } catch let e as VZError where e.code == .virtualMachineLimitExceeded {
             throw ViyError(.vmLimit, "macOS runs at most two macOS VMs at a time.", hint: "Stop one: viy list, viy stop <vm>")
         } catch { throw ViyError(.vmFailed, "The VM did not start: \(error.localizedDescription)") }
-        if bundle.meta.network != nil { bundle.meta.network = nil; keepMeta() }
+        if bundle.meta.network != nil || options.fresh { bundle.meta.network = nil; keepMeta() }
         if let device = vm.socketDevices.first as? VZVirtioSocketDevice { guest.listen(on: device); transfers.listen(on: device) }
         state = .running
         Task { await watchPictures() }
+        if inRecovery { Task { await watchRecovery() } }
     }
 
     /// Once macOS refused a VM right after it had been saved, with only one other running; it did not happen again in 20
@@ -170,17 +207,16 @@ public struct FirstBootAccount: Decodable, Sendable {
         guard let network else { throw NetworkControl.off }
         let before = network.rules, s = try network.set(c)
         if s.rules != before { events.append(GuestEvent(.networkChanged, source: .host, details: s.rules.summary)); log("network: \(s.rules.summary)"); screenWindow.update() }
-        // An answer that the guest remembers would hide the new rules, and the next question would not come at all.
-        if guest.parts[.root] != nil { do { _ = try await guest.call(.root, "net.forget_names", timeout: 6) } catch { log("the guest did not forget its DNS answers: \(error)") } }
+        await oldNames.rulesChanged()
         return s
     }
 
     /// Set while the guest does not know that it was paused.
-    private var clockIsLate = false
+    private var clockIsLate = false, clockSet: Task<Void, Never>?
     private func setClock() {
         guard clockIsLate, let root = guest.parts[.root] else { return }
         clockIsLate = false
-        Task {
+        clockSet = Task {
             // A fraction of a second for the way does not matter.
             do {
                 let a: ClockAnswer = try await root.call("clock.set", JSONValue(encoding: ClockRequest(time: Date().timeIntervalSince1970))).decode()
@@ -197,6 +233,7 @@ public struct FirstBootAccount: Decodable, Sendable {
             let began = ContinuousClock.now
             do {
                 let there = try await NetworkBack(guest: guest).wait(), took = String(format: "%.1f", (ContinuousClock.now - began) / .seconds(1))
+                if there { addresses.confirmed = true }
                 log(there ? "the network of the guest was there after \(took) s" : "the guest has no network \(took) s after it went on; not waiting for it any longer")
             } catch { log("nobody could tell whether the guest has a network again: \(error)") }
             networkIsLate = false
@@ -205,10 +242,17 @@ public struct FirstBootAccount: Decodable, Sendable {
         await task.value
     }
 
+    /// The address in the network of the VMs on this Mac.
+    func address() async throws -> VMAddress {
+        guard bundle.meta.extras?.network != .off else { throw ViyError(.badRequest, "The network of \"\(bundle.name)\" is switched off in its settings, so it has no address.", hint: "Switch it on: viy set \(bundle.name) --network usual") }
+        return try await addresses.find()
+    }
+
     /// The daemon that knows the right time already.
     private weak var toldTime: GuestConnection?
 
     private func guestChanged() {
+        if inRecovery, !guest.parts.isEmpty { inRecovery = false; log("macOS runs again instead of its Recovery") }
         guard state == .running || state == .guestReady else { return }
         setClock()
         network?.nameApplications()
@@ -305,13 +349,17 @@ public struct FirstBootAccount: Decodable, Sendable {
     }
 
     /// `brief` leaves out what only the guest knows, so it never waits. `all` adds windows that are not on the screen.
-    func status(brief: Bool, all: Bool) async -> VMStatus {
+    func status(brief: Bool, all: Bool, address: Bool = false) async -> VMStatus {
         var s = VMStatus(name: bundle.name, state: state, display: Rect(x: 0, y: 0, width: Double(width), height: Double(height)), screenSource: screen.active)
         s.frozen = pictureAge
         s.personInControl = control.held; s.windowShown = screenWindow.shown; s.idle = idle; s.recording = recorder?.info; s.network = network?.rules; s.updating = UpdateMethods.running?.line
         for (role, c) in guest.parts { s.guest[role.rawValue] = GuestPart(c.hello, proven: c.proven) }
         if inputLost { s.inputLost = true }
+        if inRecovery { s.recovery = true }
+        if state == .paused { s.unavailable["windows"] = ViyError.Code.vmPaused.rawValue; return s }
         if brief { return s }
+        async let found = address ? addressOrWhy() : nil
+        s.loggedIn = await guest.loggedIn()
         do {
             let list: WindowList = try await guest.call(.session, "windows.list", JSONValue(encoding: WindowsRequest(all: all)), timeout: all ? 8 : 3).decode()
             s.windows = list.windows; s.activeApp = list.activeApp; s.accessibility = list.accessibility; s.apps = list.apps
@@ -319,7 +367,17 @@ public struct FirstBootAccount: Decodable, Sendable {
             if bundle.meta.accessibility != list.accessibility { bundle.meta.accessibility = list.accessibility; keepMeta() }
             if !list.accessibility { s.unavailable["title"] = ViyError.Code.accessibilityNotGranted.rawValue }
         } catch { s.unavailable["windows"] = (error as? ViyError)?.code.rawValue ?? ViyError.Code.internalError.rawValue }
+        switch await found {
+        case .success(let a): s.ip = a.ip; s.ipSource = a.source
+        case .failure(let e): s.unavailable["ip"] = e.code.rawValue
+        case nil: break
+        }
         return s
+    }
+    private func addressOrWhy() async -> Result<VMAddress, ViyError>? {
+        // Switched off it has none, which is nothing unknown.
+        guard bundle.meta.extras?.network != .off else { return nil }
+        do { return .success(try await address()) } catch { return .failure(error as? ViyError ?? ViyError(.internalError, "\(error)")) }
     }
 
     func status(brief: Bool = false) async -> VMStatus { await status(brief: brief, all: false) }
@@ -401,19 +459,33 @@ public struct FirstBootAccount: Decodable, Sendable {
     func press(_ steps: [InputStep]) async throws { try await input.perform(steps) }
 
     /// Where typed text would go. On the login screen only the daemon is there to tell.
-    func focus(_ ref: String?) async throws -> FocusInfo {
-        if guest.parts[.session] != nil { return try await guest.call(.session, "focus.get", JSONValue(encoding: FocusRequest(ref: ref)), timeout: 3).decode() }
+    func focus(_ ref: String?, page: Bool = false) async throws -> FocusInfo {
+        if guest.parts[.session] != nil { return try await guest.call(.session, "focus.get", JSONValue(encoding: FocusRequest(ref: ref, page: page ? true : nil)), timeout: 3).decode() }
         let f: FocusInfo = try await guest.call(.root, "focus.get", timeout: 3).decode()
         guard f.loginScreen else { throw GuestConnection.gone }
         return f
     }
 
+    private var lastKeyboard: Keyboard?
+    /// The one of the US without guest tools, with older ones, and at the login window: nobody there can tell then.
+    func keyboard() async -> Keyboard {
+        guard let session = guest.parts[.session], session.hello.capabilities.contains(.keyboard) else { return .us }
+        do {
+            var l: KeyboardLayout = try await session.call("keyboard.get", JSONValue(encoding: KeyboardRequest(known: lastKeyboard?.layout)), timeout: 1).decode()
+            if l.keys == nil, l.id == lastKeyboard?.layout { lastKeyboard?.method = l.method.map { String($0.prefix(80)) }; return lastKeyboard! }
+            if l.keys == nil { l = try await session.call("keyboard.get", JSONValue(encoding: KeyboardRequest()), timeout: 1).decode() }
+            guard let k = Keyboard(l) else { throw ViyError(.internalError, "a layout without keys") }
+            lastKeyboard = k
+            return k
+        } catch { log("the keyboard layout was not told: \(error)"); return .doubtful }
+    }
+
     @discardableResult
     func perform(_ actions: [InputAction]) async throws -> InputResult {
         let plan = InputPlan(width: width, height: height, naturalScrolling: guest.parts[.session]?.hello.naturalScrolling ?? bundle.meta.naturalScrolling ?? true)
-        // Bad input is refused at once, not after what is still to be done before it.
-        _ = try plan.parts(actions)
-        return try await queue.run { [self] in try await InputRun(plan: plan, source: self, send: { [input] in try await input.perform($0) }, hits: HitLog.current).run(actions) }
+        // Before the first key: whatever comes back from the VM later may have it.
+        redactor.learn(actions)
+        return try await InputRun(plan: plan, source: self, send: { [input] in try await input.perform($0) }, hits: HitLog.current).run(actions, in: queue)
     }
 
     /// For the time while an action waits for its element.
@@ -426,18 +498,22 @@ public struct FirstBootAccount: Decodable, Sendable {
     private var pictures = PictureWatch(), frozen: FrozenPicture?, timesFrozen = 0, lookingHere: Task<Void, Never>?
     /// It stands still while this Mac sleeps, as the VM does.
     private let began = SuspendingClock.now
-    private var running: Double { began.duration(to: .now) / .seconds(1) }
+    private var running: Double { began.duration(to: .now) / .seconds(1) - rested }
+    /// Seconds for which the VM was paused, and how often. A question to the guest that a pause has met says nothing.
+    private var rested = 0.0, rests = 0
     /// Seconds since the last new picture, if it stands still.
     private var pictureAge: Double? { pictures.age(at: running).map { ($0 * 10).rounded() / 10 } }
 
     /// Sees whether new pictures of the screen come, as long as the VM runs.
     private func watchPictures() async {
         while !ended {
+            // A paused VM draws nothing, and its time stands still too.
+            guard state != .paused else { try? await Task.sleep(for: .milliseconds(200)); continue }
             switch pictures.look(screen.mark, at: running, mayAsk: state == .guestReady) {
             case .none: break
             case .ask:
-                let session = guest.parts[.session]
-                Task { pictures.hear(await session?.draw() ?? .unknown, at: running) }
+                let session = guest.parts[.session], n = rests
+                Task { let a = await session?.draw() ?? .unknown; pictures.hear(n == rests ? a : .unknown, at: running) }
             case .stopped(let silent): pictureStopped(silent: silent)
             case .movesAgain(let after):
                 let line = "a new picture of the screen came after \(String(format: "%.1f", after)) s"
@@ -515,6 +591,54 @@ public struct FirstBootAccount: Decodable, Sendable {
         }
     }
 
+    // MARK: Pausing
+
+    private var pausedAt: SuspendingClock.Instant?
+    /// The part of the guest tools in the session of the user, if the VM was ready when it was paused.
+    private weak var readyWith: GuestConnection?
+
+    /// Holds the VM where it is. It keeps its memory, its place among the two VMs, and its links.
+    func pause() async throws {
+        try await power.pause(after: queue) { [self] in
+            // Both would run into their time limits.
+            try PermissionMethods.refuse("vm.pause"); try UpdateMethods.refuse(Request(id: 0, method: "vm.pause"))
+            if !Control.trusted { try agentActs() }
+            guard bundle.meta.growth == nil else { throw ViyError(.badRequest, "macOS in the VM is still taking the new space on its disk.", hint: "Try again in a minute.") }
+        }
+    }
+
+    private func holdMachine() async throws {
+        input.letGo()
+        guest.pause(true)
+        do { try await vm.pause() } catch { guest.pause(false); throw ViyError(.vmFailed, "The VM was not paused: \(error.localizedDescription)") }
+        guest.interrupt()
+        readyWith = state == .guestReady ? guest.parts[.session] : nil
+        pausedAt = .now; rests += 1
+    }
+
+    /// Lets a paused VM go on, and returns when it is as usable as before.
+    func resume() async throws {
+        try await queue.runForClient { [self] in
+            if !Control.trusted { try agentActs() }
+            guard try await power.resume() else { return }
+            setClock(); await clockSet?.value
+            await oldNames.forget()
+            // Nothing in the guest has changed, so it is not tried again whether the mouse and the desktop work.
+            if let session = readyWith {
+                await networkBack()
+                if state == .running, guest.parts[.session] === session { state = .guestReady }
+            }
+            guestChanged()
+        }
+    }
+
+    private func letMachineGoOn() async throws {
+        do { try await vm.resume() } catch { throw ViyError(.vmFailed, "The VM did not go on: \(error.localizedDescription)", hint: "Try again, or switch it off with: viy stop <vm> --force") }
+        guest.pause(false)
+        if let p = pausedAt { let s = p.duration(to: .now) / .seconds(1); rested += s; pausedAt = nil; log("went on after a pause of \(String(format: "%.1f", s)) s") }
+        clockIsLate = true; networkIsLate = true; networkWait = nil
+    }
+
     // MARK: Stopping
 
     private var ended = false
@@ -522,18 +646,23 @@ public struct FirstBootAccount: Decodable, Sendable {
 
     /// Writes the VM's memory into a file and switches it off. When that fails, the VM goes on.
     func save() async throws {
-        guard !ended, state == .running || state == .guestReady else { throw ViyError(.vmNotRunning, "The VM is not running.") }
+        guard !ended, state == .running || state == .guestReady || state == .paused else { throw ViyError(.vmNotRunning, "The VM is not running.") }
+        guard !inRecovery else { throw ViyError(.badRequest, "The state of macOS Recovery can't be saved.", hint: "Stop the VM instead.") }
         guard bundle.meta.growth == nil else { throw ViyError(.badRequest, "macOS in the VM is still taking the new space on its disk.", hint: "Try again in a minute.") }
         guard !extraDisks else { throw ViyError(.badRequest, "The VM was started with an extra disk, so its state can't be saved.", hint: "Shut it down and start it without the disk.") }
+        guard !extraShares else { throw ViyError(.badRequest, "The VM was started with a shared folder for this run only, so its state can't be saved: the next start would not have the folder.", hint: "Shut it down and start it without --share. A folder in its settings can stay: viy set \(bundle.name) --share <folder>") }
         do { try configuration.validateSaveRestoreSupport() } catch { throw ViyError(.badRequest, "The state of this VM can't be saved: \(error.localizedDescription)") }
-        state = .saving
+        // For the moment in which the guest hangs up: see `GuestHub.hangUp`.
+        let wasPaused = state == .paused
+        guard try await power.leave(for: .saving, goOn: true) != nil else { throw ViyError(.vmNotRunning, "The VM is not running.") }
+        if wasPaused { await oldNames.forget() }
         await finishLooking()
         if recorder != nil { _ = try? await stopRecording() }
         do {
             // After the input that came before, so that no key stays pressed.
             // The rules first: a state without them would go on in another network.
             bundle.meta.network = network?.rules; try bundle.save()
-            try await queue.run { [self] in await guest.hangUp(); try await SavedState(bundle).write(vm) }
+            try await queue.run(always: true) { [self] in await guest.hangUp(); try await SavedState(bundle).write(vm) }
         } catch {
             if vm.state == .paused { try? await vm.resume(); clockIsLate = true }
             bundle.meta.network = nil; keepMeta()
@@ -549,11 +678,11 @@ public struct FirstBootAccount: Decodable, Sendable {
     /// Shuts the guest down through its tools. Without them macOS only shows a dialog, which gets its button clicked.
     func stop(force: Bool) async throws {
         if ended { return }
-        let before = state
-        state = .stopping
+        guard let before = try await power.leave(for: .stopping, goOn: !force) else { return }
+        if !force { setClock() }
         await finishLooking()
         if force {
-            do { try await vm.stop() } catch { throw ViyError(.vmFailed, "The VM did not stop: \(error.localizedDescription)") }
+            do { try await vm.stop() } catch { if !ended { state = before }; throw ViyError(.vmFailed, "The VM did not stop: \(error.localizedDescription)") }
             end(nil)
             return
         }
@@ -562,14 +691,18 @@ public struct FirstBootAccount: Decodable, Sendable {
             do { _ = try await guest.call(.root, "power.shutdown", timeout: 5); asked = true } catch { log("the guest tools did not take the shutdown: \(error)") }
         }
         if !asked { do { try vm.requestStop() } catch { state = before; throw ViyError(.vmFailed, "The guest can't be asked to stop: \(error.localizedDescription)", hint: "Use --force.") } }
+        clickedShutDown = false; unfinishedSetup = false; stops += 1
         let clicker = Task { if !asked { await Control.$trusted.withValue(true) { await clickShutDown() } } }
         // The guest tools put the settings on the disk first, which takes some seconds while macOS is busy after a login.
         let timer = Task { try? await Task.sleep(for: .seconds(45)); wakeWaiters() }
         if !ended { await withCheckedContinuation { endWaiters.append($0) } }
         clicker.cancel(); timer.cancel()
         guard ended else {
+            unfinishedSetup = false
             state = .running; guestChanged()
-            throw ViyError(.timeout, "The guest did not shut down in 45 seconds.", hint: "Look at a screenshot, or use --force (unsaved work is lost).")
+            throw ViyError(.timeout, "The guest did not shut down in 45 seconds.", hint: asked || clickedShutDown
+                ? "Look at a screenshot, or use --force (unsaved work is lost)."
+                : "Nothing on its screen asked about the shutdown in English. Look at a screenshot: the first pages of Setup Assistant take no such request, and nothing is lost there with --force.")
         }
     }
 
@@ -586,19 +719,30 @@ public struct FirstBootAccount: Decodable, Sendable {
     }
     private var lost: ViyError?
 
+    private var clickedShutDown = false, stops = 0
+    /// Setup Assistant said that it was not finished, and was told to shut down all the same.
+    private var unfinishedSetup = false
+
     private func clickShutDown() async {
-        for _ in 0..<8 {
-            try? await Task.sleep(for: .seconds(1))
-            if Task.isCancelled || ended { return }
-            guard let frame = try? await fullFrame() else { continue }
-            let texts: [RecognizedText]
-            do { texts = try await Task.detached(operation: { try TextRecognizer.shared.read(frame) }).value } catch {
-                log("can't look for the guest's shutdown dialog: \(error)"); continue
-            }
-            guard let button = ShutDownDialog.button(in: texts) else { continue }
-            log("clicking Shut Down in the guest's dialog")
-            _ = try? await perform([.click(x: button.x, y: button.y)])
-        }
+        let stop = stops
+        let goesOn = { [self] in !ended && state == .stopping && stop == stops }
+        await ShutDownClicker(inRecovery: { [self] in inRecovery }, goesOn: goesOn, viaTools: { [self] in
+            guard guest.parts[.root] != nil, (try? await guest.call(.root, "power.shutdown", timeout: 5)) != nil else { return false }
+            log("the guest tools came and shut the VM down"); clickedShutDown = true
+            return true
+        }, texts: { [self] in
+            guard let frame = try? await fullFrame() else { return nil }
+            do { return try await Task.detached(operation: { try TextRecognizer.shared.readClosely(frame) }).value } catch { log("can't look for the guest's shutdown dialog: \(error)"); return nil }
+        }, ask: { [self] in
+            log("nothing asks about the shutdown, asking again"); try? vm.requestStop()
+        }, click: { [self] x, y in
+            let plan = InputPlan(width: width, height: height, naturalScrolling: true)
+            // Other input may come first, and take longer than somebody waits.
+            _ = try? await queue.run { [self] in if goesOn() { try await press(plan.steps([.click(x: x, y: y)])) } }
+        }, found: { [self] unfinished in
+            log("clicking Shut Down in the guest's dialog"); clickedShutDown = true
+            if unfinished { unfinishedSetup = true }
+        }).run()
     }
 
     private func wakeWaiters() { let w = endWaiters; endWaiters = []; w.forEach { $0.resume() } }
@@ -618,7 +762,7 @@ public struct FirstBootAccount: Decodable, Sendable {
     nonisolated func guestDidStop(_ virtualMachine: VZVirtualMachine) {
         MainActor.assumeIsolated {
             // Somebody was there and shut it down; the guest tools may never come.
-            if bundle.meta.needsSetup != nil { bundle.meta.needsSetup = nil; keepMeta() }
+            if bundle.meta.needsSetup != nil, !inRecovery, !unfinishedSetup { bundle.meta.needsSetup = nil; keepMeta() }
             end(nil)
         }
     }
@@ -630,17 +774,44 @@ public struct FirstBootAccount: Decodable, Sendable {
 
 /// The dialog that macOS shows when asked to shut down.
 enum ShutDownDialog {
+    static let appleMenu = (x: 27.0, y: 12.0)
+
+    /// macOS Recovery takes no notice of the request. Its first screen has the button, with "Restart" to the right of it, and
+    /// after that the Apple menu has the item, right under "Restart". Its icons on macOS 26 are read as a character before the name.
+    static func inRecovery(_ texts: [RecognizedText]) -> (x: Double, y: Double)? {
+        func item(_ t: RecognizedText, _ name: String) -> Bool { t.frame.x < 200 && t.text.hasSuffix(name) && t.text.count <= name.count + 2 }
+        return texts.first { t in
+            texts.contains { r in
+                let right = r.center.x - t.center.x, up = t.center.y - r.center.y
+                return t.text == "Shut Down" && r.text == "Restart" && abs(up) < t.frame.height && right > 0
+                    || item(t, "Shut Down") && item(r, "Restart") && abs(r.frame.x - t.frame.x) < t.frame.height && up > 0 && up < t.frame.height * 4
+            }
+        }?.center
+    }
+
     /// The centre of its "Shut Down" button. "Restart" and "Cancel" next to it tell it from other text:
-    /// on the same row on macOS 13, in a column under it on macOS 27.
-    static func button(in texts: [RecognizedText]) -> (x: Double, y: Double)? {
+    /// on the same row on macOS 13, in a column under it on macOS 27. Setup Assistant then asks once more: "Do you want to shut down your
+    /// computer?" with only "Cancel" beside the button on macOS 14.6.1, "Shut down your Mac?" with "Continue Setup" over it on 27.3.1.
+    static func button(in texts: [RecognizedText]) -> (x: Double, y: Double)? { find(in: texts).map { ($0.x, $0.y) } }
+
+    /// `unfinished` tells the question of Setup Assistant from the usual one.
+    static func find(in texts: [RecognizedText]) -> (x: Double, y: Double, unfinished: Bool)? {
         func row(_ t: RecognizedText, has name: String) -> Bool {
             texts.contains { $0.text == name && abs($0.center.y - t.center.y) < t.frame.height }
         }
         func below(_ t: RecognizedText, has name: String) -> Bool {
             texts.contains { $0.text == name && abs($0.center.x - t.center.x) < t.frame.height && (1..<t.frame.height * 12).contains($0.center.y - t.center.y) }
         }
-        return texts.first { t in
-            t.text == "Shut Down" && (["Cancel", "Restart"].allSatisfy { row(t, has: $0) } || ["Cancel", "Restart"].allSatisfy { below(t, has: $0) })
-        }?.center
+        func asked(_ t: RecognizedText) -> Bool {
+            texts.contains { $0.text.hasPrefix("Do you want to shut down") && (1..<t.frame.height * 12).contains(t.center.y - $0.center.y) }
+        }
+        func setupAbove(_ t: RecognizedText) -> Bool {
+            texts.contains { $0.text == "Continue Setup" && abs($0.center.x - t.center.x) < t.frame.height && (1..<t.frame.height * 6).contains(t.center.y - $0.center.y) }
+        }
+        for t in texts where t.text == "Shut Down" {
+            if row(t, has: "Cancel") && asked(t) || setupAbove(t) { return (t.center.x, t.center.y, true) }
+            if ["Cancel", "Restart"].allSatisfy({ row(t, has: $0) }) || ["Cancel", "Restart"].allSatisfy({ below(t, has: $0) }) { return (t.center.x, t.center.y, false) }
+        }
+        return nil
     }
 }

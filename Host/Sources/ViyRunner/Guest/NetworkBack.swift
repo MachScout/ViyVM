@@ -24,8 +24,10 @@ import ViyProtocol
     /// False when the time was out.
     func wait() async throws -> Bool {
         await guest.wait(for: .root, seconds: forTools)
+        // At the login window there is no user to run it.
+        let root = guest.parts[.root]?.hello.capabilities.contains(.asRoot) == true ? true : nil
         let command = ["/bin/zsh", "-fc", Self.script, "zsh", "\(seconds)"]
-        let r: ExecResult = try await guest.call(.root, "exec.run", JSONValue(encoding: ExecRequest(command: command, timeout: Double(seconds) + 5)), timeout: Double(seconds) + 10).decode()
+        let r: ExecResult = try await guest.call(.root, "exec.run", JSONValue(encoding: ExecRequest(command: command, timeout: Double(seconds) + 5, root: root)), timeout: Double(seconds) + 10).decode()
         return r.status == 0
     }
 }

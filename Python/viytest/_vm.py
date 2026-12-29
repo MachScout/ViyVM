@@ -300,7 +300,8 @@ class VM(Container):
 
     @step
     def type(self, text: str) -> None:
-        """Types where the focus is. Only what the US keyboard has; for the rest there are ``paste`` and ``set`` of an element."""
+        """Types where the focus is. Only what the keyboard layout that is active in the VM has; for the rest there are ``paste`` and ``set``
+        of an element. macOS may correct it: see ``VMCondition.text_corrections``."""
         self._input({"action": "type", "text": text})
 
     @step

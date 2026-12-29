@@ -15,11 +15,13 @@ func credentials(_ home: Home, _ image: String) throws {
     // Made up for this run. The accounts go to a file of the check, never to the user's Keychain.
     let login = "viy.\(Int.random(in: 1000...9999))@example.test"
     let password = "Zq7#" + String((0..<12).map { _ in "abcdefghkmnpqrstuvwxyzABCDEFGHKMNPQRSTUVWXYZ23456789!%".randomElement()! })
-    let accounts: JSONValue = .object(["site": .object(["login": .string(login), "password": .string(password), "totp": .string("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")]),
-                                       "macos:\(image)": .object(["login": .string(user.user), "password": .string(user.password.reveal())])])
+    let accounts: JSONValue = .object((ax ? PlaceChecks.accounts : [:]).merging(["site": .object(["login": .string(login), "password": .string(password), "totp": .string("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")]),
+                                       "macos:\(image)": .object(["login": .string(user.user), "password": .string(user.password.reveal())])]) { $1 })
     let store = folder.appending(path: "accounts.json")
     guard FileManager.default.createFile(atPath: store.path, contents: try JSONEncoder().encode(accounts), attributes: [.posixPermissions: 0o600]) else { throw Failure("can't write the test accounts") }
     setenv("VIY_TEST_CREDENTIALS", store.path, 1); setenv("VIY_RECORD", folder.path, 1)
+    // The person says yes to what asks for Touch ID.
+    setenv("VIY_TEST_APPROVAL", "yes", 1)
 
     try withVM(LiveVM(home: home, image: image, name: LiveVM.name("cred", image))) { vm in
         try vm.start(disks: update ? [tools] : [], waitForGuest: true); try vm.waitDesktop()
@@ -79,6 +81,8 @@ func credentials(_ home: Home, _ image: String) throws {
         let echo = try vm.exec("/bin/sh", "-c", "printf '%s%s' '\(login[..<half])' '\(login[half...])'")
         guard echo.output == "‹site.login›" else { throw Failure("the login came back from a command") }
         vm.log("the login is replaced in answers")
+
+        if ax { try PlaceChecks(home: home, vm: vm).run() }
 
         func locked() throws -> Bool { try vm.exec("/bin/sh", "-c", "ioreg -n Root -d1 | grep -c CGSSessionScreenIsLocked").output.hasPrefix("1") }
         try vm.input(.key("ctrl+cmd+q"))

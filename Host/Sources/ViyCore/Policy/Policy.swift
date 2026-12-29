@@ -16,6 +16,8 @@ public enum PolicyKind: String, Codable, Sendable, CaseIterable {
     case root
     /// Files of this Mac: into the VM, out of it, films and pictures.
     case files
+    /// Building a project of this Mac, which runs what the project says on this Mac.
+    case builds
     /// Typing the values of accounts.
     case accounts
     case network
@@ -34,15 +36,19 @@ public enum PolicyKind: String, Codable, Sendable, CaseIterable {
 /// Something that a person allowed for good or for a while: a kind, and for accounts and files which one.
 public struct Grant: Codable, Hashable, Sendable {
     public var kind: PolicyKind
-    /// The name of an account; for files `read` or `write` and the whole path.
+    /// The name of an account, then where it may go; for files `read` or `write` and the whole path; for builds the path of the project.
     public var what: String?
     public init(_ kind: PolicyKind, _ what: String? = nil) { self.kind = kind; self.what = what }
+    /// No name of an account has a slash in it. An answer without a place, as ViyVM 0.1.0 kept it, opens no place.
+    public init(account: String, at place: String) { self.init(.accounts, "\(account) / \(place)") }
+    /// The account alone.
+    public var account: String? { kind == .accounts ? what.map { String($0.prefix { $0 != "/" }).trimmingCharacters(in: .whitespaces) } : nil }
 }
 extension Grant: Comparable { public static func < (a: Grant, b: Grant) -> Bool { (a.kind.rawValue, a.what ?? "") < (b.kind.rawValue, b.what ?? "") } }
 
-/// What agents may do in a VM. What is not said is allowed, as it always was.
+/// What agents may do in a VM. What is not said is allowed, as it always was, except builds: see `unsaid`.
 public struct Policy: Equatable, Sendable {
-    /// Never holds `allow`: that is the same as nothing. For files and accounts it is about those that are not named below.
+    /// Never holds `allow` where that is the same as nothing. `ask` for builds is held: the person has said it, and answers from before are over. For files and accounts it is about those that are not named below.
     public private(set) var rules: [PolicyKind: Decision] = [:]
     /// Folders of this Mac whose files agents may read and write. Whole paths without links in them.
     public var folders: [String] = []
@@ -61,9 +67,12 @@ public struct Policy: Equatable, Sendable {
     var rulesAlone: Policy { var p = self; p.always = []; p.untilStop = []; p.changed = nil; return p }
 
     public subscript(_ kind: PolicyKind) -> Decision {
-        get { kind == .files && rules[.files] == nil && !folders.isEmpty ? .deny : rules[kind] ?? .allow }
-        set { rules[kind] = newValue == .allow ? nil : newValue }
+        get { kind == .files && rules[.files] == nil && !folders.isEmpty ? .deny : rules[kind] ?? Self.unsaid(kind) }
+        set { rules[kind] = newValue == .allow && Self.unsaid(kind) == .allow ? nil : newValue }
     }
+    /// What holds without a rule. A build runs programs on this Mac and not in the VM: who has set no rules has not allowed that,
+    /// and rules from before there was this one could not say so.
+    public static func unsaid(_ kind: PolicyKind) -> Decision { kind == .builds ? .ask : .allow }
 
     /// A rule in place of all that was said about this kind before: who sets one expects that it holds from now on, also against their own answers.
     public mutating func set(_ kind: PolicyKind, _ d: Decision) {
@@ -89,13 +98,13 @@ public struct Policy: Equatable, Sendable {
     public init(_ preset: Preset) {
         switch preset {
         case .open: break
-        case .careful: for k in [PolicyKind.root, .files, .accounts, .permissions, .system, .delete] { self[k] = .ask }
+        case .careful: for k in [PolicyKind.root, .files, .builds, .accounts, .permissions, .system, .delete] { self[k] = .ask }
         case .looking: for k in PolicyKind.allCases { self[k] = .deny }
         }
     }
     /// The preset that this is, if it is one. `make` is there only in the rules for new VMs, so it does not count.
     public var preset: Preset? {
-        func same(_ p: Policy) -> Policy { var p = p.rulesAlone; p[.make] = .allow; return p }
+        func same(_ p: Policy) -> Policy { var p = p.rulesAlone; p[.make] = .allow; p[.builds] = p[.builds]; return p }
         return Preset.allCases.first { same(Policy($0)) == same(self) }
     }
 
@@ -104,7 +113,7 @@ public struct Policy: Equatable, Sendable {
     /// What both allow. Where that can't be said exactly it is stricter than both.
     public func stricter(_ other: Policy) -> Policy {
         var out = Policy()
-        for k in PolicyKind.allCases { out[k] = max(self[k], other[k]) }
+        for k in PolicyKind.allCases where k != .builds || rules[k] != nil || other.rules[k] != nil { out[k] = max(self[k], other[k]) }
         out.folders = (folders.filter { other.reaches(folder: $0) } + other.folders.filter(reaches)).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         for name in Set(accounts.keys).union(other.accounts.keys) { out.accounts[name] = max(decision(account: [name]), other.decision(account: [name])) }
         return out

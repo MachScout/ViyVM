@@ -2,6 +2,82 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 anything may change between minor versions.
 
+## Unreleased
+
+- The documents say clearly what goes where: the application, `viy` and the MCP server on your own Mac, a personal one too, once
+  [rules](docs/guide/policy.md) are set; the guest tools only into a VM. The advice in the notes of 0.1.0 not to connect agents on a
+  personal Mac no longer holds. The installer of the guest tools refuses to work outside a virtual machine.
+- **`viy debug run` and `viy debug wait`** build a scheme of an Xcode project on this Mac, run it in a VM and tell its output, exit code, or
+  crash with file and line. Agents have `vm_debug_run` and `vm_debug_wait`, 29 tools in all. No breakpoints: see
+  [Builds from Xcode](docs/guide/xcode.md).
+- **A rule `builds` for agents.** A build runs scripts of the project on this Mac, so you are asked before the first one of each project, also
+  without any rules. [Rules](docs/guide/policy.md)
+- A password goes into a field that was named also when Safari on macOS 13 gave it the focus without protecting its input: `viy` leaves the
+  field and enters it again. Before, it refused about once in five times. Without that protection it still types nothing.
+- A click on "Allow" never presses "Don’t Allow" where no button is called just "Allow", as in a question about a folder on macOS 13. The error
+  lists the buttons that are there.
+- The clock of a VM stays right after several short pauses in a row. macOS added them up and put it back by all of them, seen on 27.3.1.
+  Needs the new guest tools.
+- `viy copy` of `~/Documents`, `~/Desktop` and other folders that macOS lets nobody delete works, and leaves no hidden folder behind. The copy
+  can be moved and deleted.
+- `viy ip <vm> [--wait <seconds>]` prints the IP address of a VM, and `viy state` and `vm_state` tell it too, with `--json` as `ip`. An address
+  that nobody knows for certain is not shown. [The address of a VM](docs/guide/network.md#the-address-of-a-vm)
+- `viy start <vm> --share <name>:<folder>[:rw]` gives a VM a folder of the Mac for one run, without a change of its settings or of the list of
+  folders that VMs may have. [A folder for one run](docs/guide/command-line.md#a-folder-for-one-run)
+- `viy set --share` and `viy config shares add` refuse a folder that is not there also when its path goes up with `..`. Before, `/tmp/none/../..`
+  was taken for the whole disk of the Mac.
+- An account can be kept to applications and web sites: `viy credentials set <account> --app … --site …`, also in *Passwords*. Elsewhere it is
+  refused with `wrong_place`. Accounts without it go everywhere, as before. [Where an account may go](docs/guide/accounts.md#where-an-account-may-go)
+- `--confirm` asks for Touch ID or the password of this Mac each time that an account is typed, also by a program with a shell.
+- Letting an account go to more places than before asks for Touch ID or the password of this Mac, also with `viy credentials import`.
+- Building an image refuses an account that is kept to applications or sites, or that you confirm each time.
+- `--visible-field <field>` allows one field, such as a code, in ordinary text fields without opening them for the password.
+- With `--accounts ask` the field is checked before you are asked, and again after your answer. The question names the field, the application
+  and the site, and *always* holds only there. Earlier answers for accounts named no place and are asked again.
+- Typing no longer ends as `interrupted` when an application does not say for a moment where the focus is.
+- `viy credentials list` and *Passwords* show which images and VMs use an account. Deleting a VM or an image says what happens to its
+  account, and `viy credentials remove` refuses to remove one that is in use without `--force`.
+- The reminder of a password that is not saved comes once for each image, not for every copy or start, and never with `--json`.
+- `viy start --recovery`, and `recovery` of `vm_start`, start a VM into macOS Recovery. [macOS Recovery](docs/guide/command-line.md#macos-recovery)
+- `viy pause` and `viy resume`, the tool `vm_pause` and *Pause* in the application hold a VM where it is and let it go on, with the clock put
+  right. [Pausing](docs/guide/command-line.md#pausing)
+- `viy stop` answers the question that Setup Assistant asks about a shutdown, and asks again when macOS was still starting and did not hear it.
+  Before, it gave up after 45 seconds. [Shutting down](docs/guide/command-line.md#shutting-down)
+- **Passwords in journals:** 0.1.0 wrote the password of a VM's user into the journal whenever it typed it itself, in `viy image build` and
+  `viy create --auto`. Now such values are marked and never written down, whatever their length, and errors and the log of a build don't
+  have them either. Journals of builds with 0.1.0 still have the password for up to 30 days. To be rid of it, delete the files with `-build-` in
+  their name in the folder `journal`, and change the password if you use it elsewhere.
+- **Import from VirtualBuddy keeps the hardware:** CPUs, memory, and the size of the screen with Retina. A disk that is not raw is refused with
+  the way to convert it.
+- **`viy image import --install-tools`** installs the guest tools in the imported image, with `--accessibility` also their permission. Without
+  it the steps for doing it by hand are printed. [Importing a VM](docs/guide/images.md#importing-a-vm)
+- **The user of a new machine without a file:** `--credentials <account>`, or `--account -` for standard input. A file that others can read gives
+  a warning. [The user](docs/guide/images.md#the-user)
+- **A build can be followed:** `viy create` and `viy image build` say at the beginning how, there is a log of the build, and `viy list` shows the
+  step. Commands that ask for a VM that is still being made say so, with the name that it has until then.
+- `viy image import` leaves no `lock` in the folder of the original, works with a folder that can only be read, and refuses a VM that runs in
+  Tart or VirtualBuddy, that is only suspended, or of which nobody can tell.
+- `viy list` and `viy image list` tell whether there are guest tools, `installed` or `unknown`, also as `tools` in JSON, and `viy start --wait`
+  says before the waiting when none have ever answered.
+- The state of an image is `ready` in `viy list` too; it was `-`.
+- Giving up a build removes its account only when ViyVM made it and nobody has changed it.
+- When a copy of a saved VM can't start because another one runs, the error names it and says why. `viy start --fresh` now boots such a copy
+  beside the others, with a network address of its own.
+- `viy wait --text`, `vm_wait_for` and the tests find small texts on large screens, such as *Enter Password* on the login window at 2560×1664.
+  The text recognition of macOS makes a large picture small first, so the screen is now read in parts too. When the screen could not be read
+  at all, the answer says so instead of "not there".
+- `viy state` and `vm_state` say when nobody is logged in, and when that is not known; in JSON `loggedIn`.
+- `type` and shortcuts follow the keyboard layout that is active in the VM, and refuse what it does not have with its name. Passwords and
+  logins too. This needs the guest tools of this version; without them the keys are those of the US layout, as before.
+- `viy conditions <vm> --no-text-corrections`, also in `vm_conditions`, `ViyTest` and `viytest`: macOS leaves typed text as it is, without
+  capital letters, spelling, quotes and dashes of its own. [Why and how](docs/guide/conditions.md#corrections-of-typed-text)
+- `viy grant <vm> full_disk_access guest-tools` lets the commands of `viy exec` and copies read and change what macOS guards: Desktop, data of other
+  applications, the database of permissions, `systemsetup`. No questions and no *Data Access Blocked* then. [Guest tools](docs/guide/guest-tools.md#files-that-macos-guards)
+- A command or copy that waits for a question of macOS is ended after some seconds, and the answer has the question and what to do. When macOS
+  refuses something without a question, a hint says so. `Ran` of `ViyTest` and `viytest` has both, as `asked` and `hint`.
+- `viy grant` works for Safari, which lies in two places for macOS and is one application.
+- The help of `viy grant` and `vm_permission` said that applications have to be in `/Applications`. They don't: Terminal works too.
+
 ## 0.1.0 — 2026-12-28
 
 The first version.

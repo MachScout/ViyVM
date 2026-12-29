@@ -77,7 +77,7 @@ import ViyProtocol
         s.apps = isOpen ? [AppInfo(pid: 1, name: "System Settings", bundleID: SettingsRun.settings)] : []; s.activeApp = s.apps?.first
         return s
     }
-    func texts(in region: Rect?) async throws -> [RecognizedText] { [] }
+    func texts(in region: Rect?, enough: @escaping @Sendable ([RecognizedText]) -> Bool) async throws -> [RecognizedText] { [] }
     let events = EventLog(run: "r"), networkCursor: String? = nil
     func network(_ c: WaitCondition, since: String) throws -> WaitFound? { nil }
     func glance() async -> (cells: [UInt8], columns: Int)? { nil }

@@ -30,6 +30,6 @@ import ViyProtocol
     func checkPassword() async throws { _ = try await CredentialMethods.account(Self.request, host) }
     func typePassword(_ ref: String) async throws -> TypeCredentialResult {
         var r = Self.request; r.ref = ref
-        return try await CredentialMethods.typeNow(r, CredentialMethods.account(r, host), host)
+        return try await CredentialMethods.typeOwn(r, host)
     }
 }

@@ -9,10 +9,12 @@ extension Home {
     /// Starts `viy run <name>` as its own session, so it outlives this process, and waits until the VM runs.
     /// A saved VM goes on from where it was; with `fresh` it forgets that and boots.
     /// `network` starts it with network control; a VM that was saved with it always has it.
+    /// `shares` are folders for this run only: neither in the settings of the VM nor in the list of those that VMs may have.
     /// `waitForGuest` waits further, until the guest tools of the user's session answer.
-    public func start(_ name: String, executable: URL, readOnlyDisks: [URL] = [], firstBoot: FirstBoot? = nil, showWindow: Bool = false, fresh: Bool = false, network: Bool = false, waitForGuest: Bool = false, timeout: Double = 30) throws {
+    /// `recovery` starts macOS Recovery instead of macOS. It has no guest tools, so there `waitForGuest` waits for its screen.
+    public func start(_ name: String, executable: URL, readOnlyDisks: [URL] = [], firstBoot: FirstBoot? = nil, showWindow: Bool = false, fresh: Bool = false, network: Bool = false, shares: [SharedFolder] = [], recovery: Bool = false, waitForGuest: Bool = false, timeout: Double = 30) throws {
         let vm = try open(.vms, name)
-        if VMLock.isHeld(vm.url) { throw ViyError(.vmInUse, "\"\(name)\" is already running.", hint: "See: viy list") }
+        if VMLock.isHeld(vm.url) { throw ViyError(.vmInUse, "\"\(name)\" is already running.", hint: state(name).state == .paused ? "It is paused. Let it go on: viy resume \(name)" : "See: viy list") }
         try? FileManager.default.removeItem(at: RunRecord.url(vm.url))
 
         var actions: posix_spawn_file_actions_t?, attributes: posix_spawnattr_t?
@@ -42,6 +44,9 @@ extension Home {
         if showWindow { words.append("--window") }
         if fresh { words.append("--fresh") }
         if network { words.append("--net") }
+        // As one word: a name may begin with a dash.
+        for s in shares { words.append("--share=" + s.word) }
+        if recovery { words.append("--recovery") }
         let arguments = words.map { strdup($0) } + [nil], env = environment.map { strdup("\($0)=\($1)") } + [nil]
         defer { (arguments + env).forEach { free($0) } }
         var pid = pid_t()
@@ -56,14 +61,27 @@ extension Home {
                 let s = state(name)
                 throw s.error ?? ViyError(.vmFailed, "The runner of \"\(name)\" ended at once.", hint: "See \(vm.log.path)")
             }
-            let now = RunRecord.read(vm.url)?.state
-            if now == .guestReady || (now == .running && !waitForGuest) { return }
+            let r = RunRecord.read(vm.url), now = r?.state
+            if now == .guestReady || now == .running && (!waitForGuest || recovery && r?.recoveryShown == true) { return }
             usleep(50_000)
         }
         if RunRecord.read(vm.url)?.state == .running {
-            throw ViyError(.guestNotConnected, "\"\(name)\" runs, but its guest tools did not answer in \(Int(limit)) seconds.", hint: "Check that they are installed; see the screen with: viy screenshot")
+            if recovery { throw ViyError(.timeout, "\"\(name)\" runs, but macOS Recovery showed no text on its screen in \(Int(limit)) seconds.", hint: "See the screen with: viy screenshot") }
+            throw ViyError(.guestNotConnected, "\"\(name)\" runs, but its guest tools did not answer in \(Int(limit)) seconds.", hint: vm.meta.hasTools ? "See the screen with: viy screenshot \(name)" : Self.unknownTools(name))
         }
         throw ViyError(.timeout, "\"\(name)\" did not start in \(Int(timeout)) seconds.", hint: "See \(vm.log.path)")
+    }
+
+    /// Holds a running VM where it is, in the memory of this Mac, or lets it go on. `person` as in `stop`.
+    /// Input that came before is done first, so this may take a while. A VM that is there already is no error.
+    public func pause(_ name: String, _ on: Bool = true, person: Bool = false, client: String = "cli-\(getpid())") throws {
+        try VMClient(home: self, vm: name, clientId: client).call(on ? "vm.pause" : "vm.resume", .object(["person": .bool(person)]), timeout: Self.pausePatience)
+    }
+    public static let pausePatience = 120.0
+
+    /// How to go on with a VM in which guest tools have never answered.
+    public static func unknownTools(_ name: String) -> String {
+        "Guest tools have never answered in it. If it has none: viy start \(name) --fresh --window --disk \(ShellWord.told(Programs.guestToolsDisk.path)), and in its Terminal: sudo \"/Volumes/ViyVM Guest Tools/install.sh\""
     }
 
     /// Asks the runner to stop and waits until the VM's files are free.

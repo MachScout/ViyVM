@@ -15,7 +15,7 @@ import ViyProtocol
     /// Nil: not in the list.
     var disk: Bool?, control: Bool?, ext = Extension.absent, filter: Bool?, build = "cdhash H\"1\"", asksForFilter = false, note = false, lateNote = false, background = true, inFront = false, busy = 0, menu = false, twins = "[]", resets = true, keeps = false
     /// Text of a window of SecurityAgent that belongs to somebody else; a second row with the same name; another application in front that does not give way.
-    var foreign: String?, foreignName: String?, row: String?, double = false, stubborn = false, otherFilter = false, foreignPressed = false, allowsLost = 0, called = "Probe", silence = 0.0, silent = ContinuousClock.now, sent: [InputAction] = []
+    var foreign: String?, foreignName: String?, row: String?, double = false, stubborn = false, otherFilter = false, foreignPressed = false, files: [String] = [], covered = false, allowsLost = 0, called = "Probe", silence = 0.0, silent = ContinuousClock.now, sent: [InputAction] = []
     /// What macOS gives; the switch alone is not enough.
     private(set) var givenTo: String?
     private(set) var typed = 0, didReset = false
@@ -41,7 +41,7 @@ import ViyProtocol
             guard resets else { return ok("", 70) }
             didReset = true; if keeps { return ok() }; if c[2] == "Accessibility" { control = nil } else { disk = nil }; givenTo = nil; return ok()
         case "pkill": pane = nil; sheets = []; panel = false; field = nil; if os == 13 { asks = nil }; return ok()
-        case "open" where c[1] == "-b": inFront = pane != nil && !stubborn; return ok()
+        case "open" where c[1] == "-b": inFront = pane != nil && !stubborn && (files.isEmpty || covered); return ok()
         case "open":
             // The application that asks lies over System Settings.
             inFront = false
@@ -135,6 +135,7 @@ import ViyProtocol
         return all
     }
     private var questions: [ElementInfo] {
+        if let q = files.first { return [e(0, "Window"), text(1, q), e(1, "Button", "Help", press: false) {}, e(1, "Button", "Don’t Allow", press: false) { self.foreignPressed = true }, e(1, "Button", "OK", press: false) { self.files.removeFirst() }] }
         if otherFilter { return [e(0, "Window"), text(1, "“Probe Helper” Would Like to Filter Network Content"), e(1, "Button", "Allow") { self.foreignPressed = true }] }
         if note { return [e(0, "Window"), text(1, "“Probe” would like to use a new endpoint security extension"), e(1, "Button", "OK") { self.note = false }, e(1, "Button", "Open System Settings") {}] }
         if asksForFilter { return [e(0, "Window"), text(1, "“Probe” Would Like to Filter Network Content"), e(1, "Button", "Don’t Allow") {}, e(1, "Button", "Allow") { self.allowFilter() }] }
@@ -153,10 +154,10 @@ import ViyProtocol
         func window(_ id: String) -> WindowInfo { WindowInfo(id: "w1", app: AppInfo(pid: 1, name: id, bundleID: id), title: "", frame: s.display, layer: 0) }
         s.apps = pane == nil ? [] : [AppInfo(pid: 1, name: "System Settings", bundleID: SettingsRun.settings)]
         s.activeApp = inFront ? s.apps?.first : nil
-        s.windows = (pane == nil ? [] : [window(SettingsRun.settings)]) + (agentAsks && asks != nil || foreign != nil ? [window(SettingsRun.agent)] : []) + (note || asksForFilter || otherFilter ? [window(SettingsRun.notes)] : [])
+        s.windows = (pane == nil ? [] : [window(SettingsRun.settings)]) + (agentAsks && asks != nil || foreign != nil ? [window(SettingsRun.agent)] : []) + (note || asksForFilter || otherFilter || !files.isEmpty ? [window(SettingsRun.notes)] : [])
         return s
     }
-    func texts(in region: Rect?) async throws -> [RecognizedText] { [] }
+    func texts(in region: Rect?, enough: @escaping @Sendable ([RecognizedText]) -> Bool) async throws -> [RecognizedText] { [] }
     let events = EventLog(run: "r"), networkCursor: String? = nil
     func network(_ c: WaitCondition, since: String) throws -> WaitFound? { nil }
     func glance() async -> (cells: [UInt8], columns: Int)? { nil }
@@ -175,6 +176,7 @@ import ViyProtocol
     func input(_ actions: [InputAction]) async throws {
         for a in actions {
             sent.append(a)
+            if !files.isEmpty, !inFront, case .clickElement(let t, _, _, _, _) = a { if covered { throw ViyError(.windowNotFound, "another window covers it") }; acts[t.ref!]?(); continue }
             #expect(inFront, "keys or a click went to another application")
             switch a {
             case .clickElement(let t, _, _, _, _): acts[t.ref!]?()
@@ -212,6 +214,26 @@ import ViyProtocol
             #expect(!back.granted && back.changed && !now())
             #expect(try await !mac.change(p, revoke: true).changed)
             #expect(try await mac.change(p).changed && now())
+        }
+    }
+
+    /// Seen on 13.6: the question of a command that was ended keeps System Settings behind it.
+    @Test func openQuestionsAboutFilesAreAllowed() async throws {
+        let files = "“Probe” would like to access files in your Desktop folder.", data = "“Probe” would like to access data from other apps."
+        let mac = MadeUpMac(13)
+        mac.files = [files, data]
+        let r = try await mac.change(.fullDiskAccess)
+        #expect(r.granted && mac.works && mac.files.isEmpty && !mac.foreignPressed && r.steps.prefix(2) == ["OK of the question about files", "OK of the question about files"])
+        // On 14.6.1 another question lay over it, and System Settings came to the front all the same.
+        let behind = MadeUpMac(14)
+        behind.files = [files]; behind.covered = true
+        #expect(try await behind.change(.fullDiskAccess).granted && behind.files == [files])
+        // What the permission does not cover, and what is asked for somebody else, is left alone.
+        for (p, revoke, q) in [(PermissionKind.fullDiskAccess, false, "“Probe” wants access to control “System Events”."), (.fullDiskAccess, false, "“Probe Helper” would like to access files in your Desktop folder."), (.accessibility, false, files), (.fullDiskAccess, true, files)] {
+            let mac = MadeUpMac(13)
+            mac.disk = revoke ? true : nil; mac.files = [q]
+            let e = await error { try await mac.change(p, revoke: revoke) }
+            #expect(e?.message.contains("does not come to the front") == true && e?.hint?.contains("answer it") == true && mac.files == [q] && !mac.foreignPressed)
         }
     }
 
@@ -340,6 +362,16 @@ import ViyProtocol
         #expect(await error { try await mac.change(.fullDiskAccess) }?.message.contains("2 entries called Probe") == true && mac.typed == 0 && !mac.foreignPressed)
         mac.double = false; mac.twins = #"["/Applications/Old/Probe.app"]"#
         #expect(await error { try await mac.change(.fullDiskAccess) }?.message.contains("both called Probe") == true)
+    }
+
+    @Test func theGuestToolsAreNamedShortly() throws {
+        func root(_ c: [Capability]) -> Hello { Hello(role: .root, version: "0.1.0", capabilities: c) }
+        func meant(_ app: String, _ p: PermissionKind, _ h: Hello?, revoke: Bool? = nil) throws -> String { try PermissionMethods.guestTools(.init(permission: p, app: app, revoke: revoke), h).app }
+        let id = "com.machscout.viyvm.guest-tools", new = root([.exec, .sharedAccess]), old = root([.exec])
+        #expect(try meant("guest-tools", .fullDiskAccess, new) == id && meant("com.example.Probe", .fullDiskAccess, nil) == "com.example.Probe")
+        // An entry that does nothing for commands is not given. The rest needs no newer tools.
+        for app in ["guest-tools", id] { #expect { try meant(app, .fullDiskAccess, old) } throws: { ($0 as? ViyError)?.code == .toolsOutdated } }
+        #expect(try meant("guest-tools", .accessibility, old) == id && meant("guest-tools", .fullDiskAccess, old, revoke: true) == id)
     }
 
     @Test func anEntryThatCantBeRemovedIsNotTakenForTheNewBuild() async throws {

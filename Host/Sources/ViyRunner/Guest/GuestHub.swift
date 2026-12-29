@@ -104,6 +104,7 @@ import ViyProtocol
                 onProven()
             }
         } else if rules.withLock({ $0.proven }) { return c.close() }
+        if paused { c.pause(true) }
         let old = parts.updateValue(c, forKey: role)
         old?.close()
         log.append(GuestEvent(.guestConnected, source: .host, details: role.rawValue))
@@ -120,6 +121,13 @@ import ViyProtocol
         onChange()
     }
 
+    /// A pause without a save ends no links: they are there again with the VM.
+    func pause(_ on: Bool) { paused = on; parts.values.forEach { $0.pause(on) } }
+    /// Also for a part whose link was made just before the pause, and comes here after it.
+    private var paused = false
+    /// Once the VM stands still.
+    func interrupt() { parts.values.forEach { $0.interrupt() } }
+
     /// Ends the links before the VM is paused for a save. With open ones macOS 13.6 now and then (3 of about 70 times) never got a new one
     /// after it went on: the call to connect hung in its kernel, for all programs there. The guest tools dial again after half a second, which is after the pause.
     /// Not a full cure: with this it was 1 of 100. Seen in a VM that hung so: both were told to hang up in the same millisecond, so most likely both dialed
@@ -130,6 +138,14 @@ import ViyProtocol
         while !parts.isEmpty, .now < end { try? await Task.sleep(for: .milliseconds(5)) }
         // The guest has to close its ends too.
         try? await Task.sleep(for: .milliseconds(50))
+    }
+
+    /// Whether somebody is logged in at the screen. Nil when no part of the guest tools can tell.
+    func loggedIn() async -> Bool? {
+        // It runs in the session of a user.
+        if parts[.session] != nil { return true }
+        guard let root = parts[.root], root.hello.capabilities.contains(.session), let a = try? await root.call("session.get", timeout: 3), let now = try? a.decode() as ScreenUser else { return nil }
+        return now.user != nil
     }
 
     /// The two parts don't call in at the same moment.

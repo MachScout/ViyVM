@@ -45,6 +45,22 @@ import ViyProtocol
         #expect(try store.resolve("macos", vm: "work", meta: meta).fields.count == 1)
     }
 
+    @Test func itIsToldOnceForAnImage() throws {
+        let t = try vm(); var twin = try t.add(.vms, "twin"); twin.meta.origin = "ventura"; try twin.save(); try t.add(.vms, "other")
+        #expect(AccountNote.once("work", t.home, NamesOnly()) != nil)
+        for n in ["work", "twin"] { #expect(AccountNote.once(n, t.home, NamesOnly()) == nil) }
+        #expect(AccountNote.once("other", t.home, NamesOnly()) != nil, "another user")
+        #expect(AccountNote.text("work", t.home, NamesOnly()) != nil, "whoever asks for it still gets it")
+        // An account that came and was removed again is news.
+        #expect(AccountNote.once("work", t.home, NamesOnly(all: ["macos:ventura"])) == nil && AccountNote.once("work", t.home, NamesOnly()) != nil)
+    }
+
+    @Test func thePasswordOfOneVMIsNoNewsForItsImage() throws {
+        let t = try vm(); var twin = try t.add(.vms, "twin"); twin.meta.origin = "ventura"; try twin.save()
+        let one = NamesOnly(all: ["macos:twin"])
+        #expect(AccountNote.once("work", t.home, one) != nil && AccountNote.once("twin", t.home, one) == nil && AccountNote.once("work", t.home, one) == nil)
+    }
+
     @Test func anAccountWithoutAPasswordIsTold() throws {
         let t = try vm()
         #expect(AccountNote.text("work", t.home, NamesOnly(all: ["macos:ventura", "macos"], fields: ["login"]))?.hasSuffix("viy credentials set macos:ventura --field password") == true)

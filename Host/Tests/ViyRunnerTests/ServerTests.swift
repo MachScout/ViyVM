@@ -60,7 +60,7 @@ import ViyProtocol
         defer { server.close(); try? FileManager.default.removeItem(at: home.url) }
         let c = try VMClient(home: home, vm: "o")
         func helps(_ method: String, _ p: JSONValue) -> Bool { do { try c.call(method, p); return false } catch { return (error as? ViyError)?.hint?.contains("Stop it and start it again") == true } }
-        let all = [ExecRequest(shell: "ls", root: true), ExecRequest(shell: "ls", background: true), ExecRequest(shell: "ls", background: true, root: true), ExecRequest(id: "c1", stop: true)]
+        let all = [ExecRequest(shell: "ls", root: true), ExecRequest(shell: "ls", background: true), ExecRequest(shell: "ls", background: true, root: true), ExecRequest(id: "c1", stop: true), ExecRequest(command: ["/a"], background: true, secret: true)]
         for r in all { #expect(try helps(r.method, JSONValue(encoding: r))) }
         #expect(ExecRequest(shell: "ls", timeout: 5).method == "vm.exec" && Set(all.map(\.method)).union(["vm.exec"]) == ExecRequest.methods)
         #expect(try helps("vm.wait_for", JSONValue(encoding: WaitRequest(conditions: [.init(.command, id: "c1")]))))

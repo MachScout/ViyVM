@@ -70,9 +70,13 @@ viy start work --wait
 - `viy image ready <image> [name]` makes `<image>-ready`, or the name you give. The same command after an update of ViyVM, of macOS or of
   the image makes it anew; when nothing has changed it says so and does nothing. Nobody deletes this image but you.
 - `--net` makes one whose copies have [network control](network.md). It can't be added to a saved state later.
-- Only one copy can run at a time. The second one is refused, because both have the same identity. For VMs side by side copy the
-  ordinary image, or without the state: `viy clone sequoia-ready work --no-state`.
-- `viy start work --fresh` forgets the state and boots.
+- **Only one copy can run at a time.** macOS goes on from a saved state only with the ECID and the network address it was saved with, so
+  all copies have the same ones, and two of them in one network would disturb each other. ViyVM can't change that. The second copy is
+  refused, and the error names the one that runs; `viy clone` says it already. Then either wait until that one is off, or let the
+  second one boot: `viy start work2 --fresh`.
+- `--fresh` forgets the state. When another copy runs, the VM also gets a network address of its own, and on the hardware model v2 an
+  ECID of its own, so its UDID changes. On v1 the UDID stays.
+- For VMs side by side from the beginning copy the ordinary image, or without the state: `viy clone sequoia-ready work --no-state`.
 - An image that is not made anew may be refused after an update of macOS on this Mac.
 - The state works only on this Mac. For several Macs [push](registry.md) the ordinary image, and make it ready on each of them.
 

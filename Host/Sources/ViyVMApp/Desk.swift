@@ -23,7 +23,7 @@ import ViyProtocol
     func machine(_ id: String?) -> Machine? { machines.list.first { $0.id == id } }
 
     /// All that can be done with one machine: the menu bar, the button at the row and its context menu show the same.
-    enum Action: CaseIterable { case start, show, hide, stop, save, startFresh, info, configure, network, rules, tools, update, events, copy, move, makeImage, delete }
+    enum Action: CaseIterable { case start, show, hide, pause, resume, stop, save, startFresh, info, configure, network, rules, tools, update, events, copy, move, makeImage, delete }
 
     func can(_ a: Action, _ m: Machine) -> Bool {
         if a == .info { return true }
@@ -31,8 +31,10 @@ import ViyProtocol
         if m.trouble != nil || machines.isBuilding(m.name) || machines.transfer?.source == m.name { return false }
         return switch a {
         case .start: m.main == .start && !machines.full
-        case .show: m.main == .show || m.main == .hide
-        case .hide: m.main == .hide
+        case .show: m.main == .show || m.main == .hide || m.state == .paused
+        case .hide: m.main == .hide || m.state == .paused && m.windowShown
+        case .pause: m.canStop && m.state != .paused && !m.updating
+        case .resume: m.state == .paused
         case .stop, .save, .events: m.canStop
         case .startFresh: m.savedAt != nil && m.isStill && !machines.full
         case .tools: m.state == .guestReady || m.state == .stopped && !machines.full
@@ -50,6 +52,8 @@ import ViyProtocol
         case .start: if m.lowSpace { crowded = m } else { run { await self.machines.start(m.name, window: m.needsSetup) } }
         case .show: run { await self.machines.show(m.name) }
         case .hide: run { await self.machines.hide(m.name) }
+        case .pause: run { await self.machines.pause(m.name, true) }
+        case .resume: run { await self.machines.pause(m.name, false) }
         case .stop: if m.asksBeforeStop { stopping = m } else { run { await self.machines.stop(m.name) } }
         case .save: run { await self.machines.save(m.name) }
         case .startFresh: forgetting = m
@@ -72,6 +76,8 @@ import ViyProtocol
         case .start: m?.state == .saved ? tr("Continue") : m?.needsSetup == true ? tr("Start Setup") : tr("Start")
         case .show: tr("Show Screen")
         case .hide: tr("Hide Screen")
+        case .pause: tr("Pause")
+        case .resume: tr("Continue")
         case .stop: tr("Stop…")
         case .save: tr("Save State and Stop")
         case .startFresh: tr("Start Without the Saved State…")
@@ -102,7 +108,7 @@ import ViyProtocol
         }
     }
 
-    static let groups: [[Action]] = [[.start, .show, .hide, .stop, .save, .startFresh], [.info, .configure, .network, .rules, .tools, .update, .events], [.copy, .move, .makeImage], [.delete]]
+    static let groups: [[Action]] = [[.start, .show, .hide, .pause, .resume, .stop, .save, .startFresh], [.info, .configure, .network, .rules, .tools, .update, .events], [.copy, .move, .makeImage], [.delete]]
 }
 
 /// The actions of a machine as a menu. Without a machine they are all there and disabled.

@@ -7,6 +7,8 @@ public struct UserSettings: Codable, Equatable, Sendable {
     /// `light`, `dark`, `auto`.
     public var appearance: String?
     public var accent: Accent?
+    /// Settings of `TextCorrections` that are there, as they are written; a Mac where nobody touched them has none, and macOS takes them as on.
+    public var corrections: [String: JSONValue]?
     public var moreContrast, lessMotion, lessTransparency: Bool?
     /// In the words of macOS: see `TextSize.category`.
     public var textSize: String?
@@ -23,6 +25,27 @@ public struct UserSettings: Codable, Equatable, Sendable {
         public var word: String { AccentColor(number: number)?.rawValue ?? "number \(number ?? 0)" }
     }
     var textWord: String? { textSize.map { TextSize(category: $0)?.rawValue ?? $0 } }
+}
+
+/// What macOS makes of typed text, as in System Settings › Keyboard › Edit…
+public enum TextCorrections {
+    public static let keys = ["NSAutomaticCapitalizationEnabled", "NSAutomaticSpellingCorrectionEnabled", "NSAutomaticPeriodSubstitutionEnabled", "NSAutomaticQuoteSubstitutionEnabled",
+                              "NSAutomaticDashSubstitutionEnabled", "NSAutomaticInlinePredictionEnabled", "WebAutomaticSpellingCorrectionEnabled"]
+    public static func all(_ on: Bool) -> [String: JSONValue] { Dictionary(uniqueKeysWithValues: keys.map { ($0, .bool(on)) }) }
+
+    /// `defaults write -g … NO` leaves a text there, and macOS takes it as a no. Nil for something that has no such meaning and could not be put back.
+    public static func value(_ v: CFPropertyList) -> JSONValue? {
+        if CFGetTypeID(v) == CFBooleanGetTypeID() { return .bool(CFBooleanGetValue((v as! CFBoolean))) }
+        if let n = v as? NSNumber { return CFNumberIsFloatType(n) ? .double(n.doubleValue) : .int(n.int64Value) }
+        return (v as? String).map { .string($0) }
+    }
+    public static func written(_ v: JSONValue) -> CFPropertyList? {
+        switch v { case .bool(let b): b as CFBoolean; case .int(let i): i as CFNumber; case .double(let d): d as CFNumber; case .string(let s): s as CFString; default: nil }
+    }
+    private static func isOff(_ v: JSONValue?) -> Bool {
+        switch v { case .bool(let b)?: !b; case .int(let i)?: i == 0; case .double(let d)?: d == 0; case .string(let s)?: !(s as NSString).boolValue; default: false }
+    }
+    static func word(_ s: [String: JSONValue]) -> String { let off = keys.count { isOff(s[$0]) }; return off == 0 ? "on" : off == keys.count ? "off" : "partly" }
 }
 
 /// What the conditions need of macOS; a made-up one in tests.

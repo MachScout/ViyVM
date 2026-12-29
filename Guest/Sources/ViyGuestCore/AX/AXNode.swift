@@ -61,12 +61,20 @@ public protocol AXNode: Hashable, Sendable {
     func focus() throws
     /// Another element that an attribute of this one names.
     func related(_ attribute: String) throws -> Self?
+    /// The address when this is a web page or a frame in one, empty when it does not tell it, and nil when it is something else.
+    func pageAddress() throws -> String?
     /// Turns the mouse wheel over a point of it, by so many points. False when something else would get it.
     func wheel(at p: (x: Double, y: Double), by d: (x: Double, y: Double)) throws -> Bool
 }
 
 extension AXNode {
     public func related(_ attribute: String) throws -> Self? { nil }
+    public func pageAddress() throws -> String? { nil }
+    /// An element that does not say what it is may be a frame of another site, so it counts as a page without an address.
+    public static func pageAddress(role: String?, _ address: () throws -> String?) rethrows -> String? {
+        guard let role else { return "" }
+        return role == "AXWebArea" ? try address() ?? "" : nil
+    }
     public func wheel(at p: (x: Double, y: Double), by d: (x: Double, y: Double)) throws -> Bool { false }
 
     static var editableRoles: Set<String> { ["AXTextField", "AXTextArea", "AXComboBox", "AXSecureTextField", "AXSlider", "AXIncrementor", "AXDateTimeArea", "AXScrollBar"] }

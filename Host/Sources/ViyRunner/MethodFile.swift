@@ -7,6 +7,6 @@ protocol MethodFile: SendableMetatype {
 }
 
 extension Methods {
-    static let files: [any MethodFile.Type] = [UpdateMethods.self, SystemMethods.self, ConditionMethods.self, JournalMethods.self, PolicyMethods.self]
+    static let files: [any MethodFile.Type] = [UpdateMethods.self, SystemMethods.self, ConditionMethods.self, JournalMethods.self, PolicyMethods.self, AddressMethods.self]
     static func file(_ method: String) -> (any MethodFile.Type)? { files.first { $0.acts[method] != nil } }
 }

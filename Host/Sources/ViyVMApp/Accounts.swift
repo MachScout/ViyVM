@@ -103,10 +103,15 @@ import ViyProtocol
             let now = try JSONDecoder().decode(CredentialSummary.self, from: await run(["credentials", "edit", account, "--json"], try edit.json()))
             forget(); await refresh()
             return now
-        } catch { problem = Problem(title: tr("Couldn't save “%1”", account), text: Self.text(error)); return nil }
+        } catch {
+            if (error as? ViyError)?.code != .userRefused { problem = Problem(title: tr("Couldn't save “%1”", account), text: Self.text(error)) }
+            return nil
+        }
     }
+    /// Forced only when the person has just read who uses it. Otherwise `viy` looks itself, and refuses when it can't tell.
     func remove(_ account: String) async {
-        do { _ = try await run(["credentials", "remove", account], nil); forget() } catch { problem = Problem(title: tr("Couldn't delete “%1”", account), text: Self.text(error)) }
+        let known = list.first { $0.account == account }?.usedBy != nil
+        do { _ = try await run(["credentials", "remove", account] + (known ? ["--force"] : []), nil); forget() } catch { problem = Problem(title: tr("Couldn't delete “%1”", account), text: Self.text(error)) }
         await refresh()
     }
 

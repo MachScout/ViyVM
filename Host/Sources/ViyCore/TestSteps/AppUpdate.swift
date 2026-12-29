@@ -138,7 +138,7 @@ package struct AppData: Codable, Sendable, Equatable {
     static let settingsScript = #"""
     d=~/Library/Containers/$1
     [[ ! -d $d ]] || /bin/ls $d/Data > /dev/null || {
-      print -u2 "macOS keeps viy-guest-daemon, the guest tools, out of it. To let it in: System Settings › Privacy & Security › Files & Folders, in the VM."
+      print -u2 "macOS keeps the guest tools out of it. To let them in, on the Mac: viy grant <vm> full_disk_access guest-tools"
       exit 1
     }
     exec /usr/bin/defaults export $1 -

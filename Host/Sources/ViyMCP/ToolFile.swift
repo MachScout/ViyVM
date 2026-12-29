@@ -13,5 +13,5 @@ protocol ToolFile: SendableMetatype {
 extension ToolFile { static var hint: String? { nil } }
 
 extension ToolList {
-    static let files: [any ToolFile.Type] = [PermissionTools.self, UpdateTools.self, SystemTools.self, ConditionTools.self, TestTools.self]
+    static let files: [any ToolFile.Type] = [PermissionTools.self, UpdateTools.self, SystemTools.self, ConditionTools.self, TestTools.self, DebugTools.self]
 }

@@ -14,6 +14,8 @@ private final class Desk: ViyTest.Runner, @unchecked Sendable {
     var package: AppVersion?, installerStatus: Int32 = 0, quits = true, inFront = true, ofRoot = false, requests = "", feedText = "", onCopy: ((CopyRequest) -> Void)?
     /// How many times macOS asks whether the guest tools may read something; commands that read settings and files wait until then.
     var questions = 0
+    /// Whether ViyVM says that a command waits for macOS, and whose window the question is in.
+    var told = true, sureAfter = 0.0, asker = "com.apple.UserNotificationCenter"
     /// What the command for the settings says when macOS lets nobody into the sandbox.
     var refused: String?
     var calls: [String] { lock.withLock { _calls } }
@@ -28,17 +30,18 @@ private final class Desk: ViyTest.Runner, @unchecked Sendable {
         installed.sorted { $0.key < $1.key }.map { "app\t\($0)\t\($1.id)\t\($1.version)\t\($1.build)\t\($1.signature.hash ?? "")\n" }.joined()
             + running.map { "process\t\($0.pid)\tFri Dec 25 10:00:0\($0.pid % 10) 2026\t\($0.path)\n" }.joined() + more
     }
+    private func asks(_ look: JSONValue) -> Bool { look["app"].map { $0.string == asker } ?? true }
     private func quit() { if quits { running.removeAll { $0.path.contains("/Contents/MacOS/") } } }
 
     func call(_ method: String, _ params: JSONValue, timeout: Double) async throws -> (result: JSONValue, data: Data?) {
         func ran(_ output: String = "", _ status: Int32 = 0, _ errors: String = "") throws -> (JSONValue, Data?) { (try JSONValue(encoding: ExecResult(status: status, output: output, errors: errors)), nil) }
         switch method {
         case "vm.events": return (try JSONValue(encoding: EventsPage(events: [], cursor: "r-1", remaining: 0)), nil)
-        case "vm.elements": return (try JSONValue(encoding: ElementList(elements: questions == 0 ? [] : [
+        case "vm.elements": return (try JSONValue(encoding: ElementList(elements: questions == 0 || !asks(params) ? [] : [
             ElementInfo(ref: "e-1", depth: 0, role: "Window", name: "alert", frame: Rect(x: 510, y: 110, width: 260, height: 196)),
-            ElementInfo(ref: "e-2", depth: 1, role: "StaticText", value: .string("„viy-guest-daemon“ möchte auf Daten anderer Apps zugreifen."), frame: Rect(x: 529, y: 213, width: 222, height: 34)),
+            ElementInfo(ref: "e-2", depth: 1, role: "StaticText", value: .string("„ViyGuestTools“ möchte auf Daten anderer Apps zugreifen."), frame: Rect(x: 529, y: 213, width: 222, height: 34)),
             ElementInfo(ref: "e-3", depth: 1, role: "Button", name: "Nicht erlauben", identifier: "action-button-3", frame: Rect(x: 525, y: 261, width: 112, height: 30)),
-            ElementInfo(ref: "e-4", depth: 1, role: "Button", name: "Erlauben", identifier: "action-button-1", frame: Rect(x: 643, y: 261, width: 112, height: 30))])), nil)
+            ElementInfo(ref: "e-4", depth: 1, role: "Button", name: "Erlauben", identifier: "action-button-1", frame: Rect(x: 643, y: 261, width: 112, height: 30))], app: questions > 0 && asks(params) ? AppInfo(pid: 9, name: "UserNotificationCenter", bundleID: asker) : nil)), nil)
         case "vm.state":
             var s = VMStatus(name: "vm", state: .guestReady, display: Rect(x: 0, y: 0, width: 1000, height: 800), screenSource: nil)
             s.apps = running.isEmpty ? [] : [AppInfo(pid: 7, name: "Notes", bundleID: "com.example.notes")]
@@ -64,7 +67,9 @@ private final class Desk: ViyTest.Runner, @unchecked Sendable {
             lock.withLock { _calls.append((method == "vm.exec_root" ? "root " : "") + (c.first == "/bin/zsh" ? "zsh \(c.dropFirst(3).joined(separator: " "))" : line)) }
             switch c.first {
             case "/bin/zsh" where questions > 0 && ["settings", "files"].contains(c[3]):
-                return (try JSONValue(encoding: ExecResult(status: 143, output: "", errors: "", timedOut: true)), nil)
+                var r = ExecResult(status: 143, output: "", errors: "", timedOut: true)
+                if told, try (params.decode() as ExecRequest).timeout ?? 0 >= sureAfter { r.asked = "„ViyGuestTools“ möchte auf Daten anderer Apps zugreifen." }
+                return (try JSONValue(encoding: r), nil)
             case "/bin/zsh" where c[3] == "look": return try ran(look)
             case "/bin/zsh" where c[3] == "settings" && refused != nil: return (try JSONValue(encoding: ExecResult(status: 1, output: "", errors: refused!)), nil)
             case "/bin/zsh" where c[3] == "settings": return try ran(String(decoding: PropertyListSerialization.data(fromPropertyList: settings, format: .xml, options: 0), as: UTF8.self))
@@ -206,7 +211,25 @@ private final class Desk: ViyTest.Runner, @unchecked Sendable {
         // Files in a sandbox count too.
         #expect(d.called("~/Library/Containers/com.example.notes/Data/Library/Application Support") != nil)
         d.settings = [:]; d.questions = 1
+        // The guest tools need some seconds to be sure, and a slow VM more than the first try gives them.
+        d.sureAfter = 20
         #expect(try await u.changes().map(\.description) == ["the setting theme is gone"])
+    }
+
+    /// Nothing is clicked when the command only takes long, or when the name is in a window of somebody else.
+    @Test func onlyTheQuestionOfMacOSIsAnswered() async throws {
+        for (told, asker) in [(false, "com.apple.UserNotificationCenter"), (true, "com.example.editor")] {
+            let d = Desk(old, runs: false)
+            d.settings = ["theme": "dark"]; d.questions = 1; d.told = told; d.asker = asker
+            _ = try? await d.vm.update(old, to: new)
+            #expect(d.questions == 1 && d.called("zsh settings") != nil && !d.calls.contains { $0.hasPrefix("input") })
+        }
+    }
+
+    @Test func whatMacOSAskedComesWithTheResult() {
+        var r = ExecResult(status: 143, output: "", errors: "", timedOut: true)
+        r.asked = "a question"; r.hint = "a way out"
+        #expect(r.ran.asked == "a question" && r.ran.hint == "a way out" && r.ran.timedOut)
     }
 
     /// Seen on 27.3.1 with TextEdit: no question comes, and `defaults export` alone would say that there are no settings.

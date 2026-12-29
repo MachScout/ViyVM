@@ -1,9 +1,9 @@
 import AppKit
 import ViyProtocol
 
-/// Key codes of the US layout.
+/// Key codes of the US layout. What the layout of a VM has is in `Keyboard`.
 enum Keymap {
-    struct Key: Equatable { var code: UInt16; var shift: Bool }
+    struct Key: Equatable { var code: UInt16; var shift: Bool; var option = false }
 
     struct Modifier: Equatable {
         var code: UInt16

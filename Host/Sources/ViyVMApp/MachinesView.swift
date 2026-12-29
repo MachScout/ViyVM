@@ -64,7 +64,7 @@ struct MachinesView: View {
             .alert(tr("Delete “%1” permanently?", desk.deleting?.name ?? ""), isPresented: present($desk.deleting), presenting: desk.deleting) { m in
                 Button(tr("Delete Permanently"), role: .destructive) { Task { await machines.delete(.vms, m.name) } }
                 Button(tr("Cancel"), role: .cancel) {}.keyboardShortcut(.defaultAction)
-            } message: { _ in Text(tr("The virtual machine and all its data will be deleted. This can't be undone.")) }
+            } message: { _ in Text(tr("The virtual machine and all its data will be deleted. This can't be undone. The password of its user stays in Passwords.")) }
             .alert(tr("Install guest tools in “%1”?", desk.tools?.name ?? ""), isPresented: present($desk.tools), presenting: desk.tools) { m in
                 Button(tr("Start with the Disk")) { Task { await machines.start(m.name, tools: true) } }
                 Button(tr("Cancel"), role: .cancel) {}
@@ -137,6 +137,7 @@ struct MachinesView: View {
     private func act(_ m: Machine) {
         switch m.main {
         case .start: desk.act(.start, m)
+        case .resume: desk.act(.resume, m)
         case .show: desk.act(.show, m)
         case .hide: desk.act(.hide, m)
         case .details: desk.act(.info, m)
@@ -168,6 +169,7 @@ struct MachinesView: View {
                 let title = Desk.title(.start, m)
                 Button(title) { act(m) }.disabled(machines.full).accessibilityLabel("\(title) \(m.name)")
                     .help(machines.full ? tr("macOS allows no more than two running virtual machines. Stop one first.") : m.state == .saved ? tr("Go on in the background from the place where the machine was saved") : tr("Start in the background"))
+            case .resume: Button(tr("Continue")) { act(m) }.help(tr("Go on from where the machine was paused")).accessibilityLabel("\(tr("Continue")) \(m.name)")
             case .show: Button(tr("Show")) { act(m) }.help(tr("Show Screen")).accessibilityLabel(tr("Show the screen of %1", m.name))
             case .hide: Button(tr("Hide")) { act(m) }.help(tr("Hide the screen; the machine goes on working")).accessibilityLabel(tr("Hide the screen of %1", m.name))
             case .details: Button(tr("Details")) { act(m) }.accessibilityLabel(m.trouble == nil ? tr("Details of the failure of %1", m.name) : tr("Get Info"))
@@ -226,6 +228,7 @@ struct StateLabel: View {
         case .failed: "exclamationmark.triangle.fill"
         case .stopped: "circle"
         case .saved: "pause.circle"
+        case .paused: "pause.circle.fill"
         default: "circle.dotted"
         }
     }

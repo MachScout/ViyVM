@@ -117,7 +117,8 @@ public final class VM: Sendable {
         try await located(sourceLocation) { try await self.input(combos.map { .key($0) }) }
     }
 
-    /// Types where the focus is. Only what the US keyboard has; for the rest there is `set` of an element.
+    /// Types where the focus is. Only what the keyboard layout that is active in the VM has; for the rest there are `paste` and `set` of an element.
+    /// macOS may correct it: see `VMCondition.textCorrections`.
     public func type(_ text: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         try await located(sourceLocation) { try await self.input([.type(text)]) }
     }
@@ -238,7 +239,7 @@ public final class VM: Sendable {
     }
 }
 
-extension ExecResult { var ran: Ran { Ran(status: status, output: output, errors: errors, timedOut: timedOut) } }
+extension ExecResult { var ran: Ran { Ran(status: status, output: output, errors: errors, timedOut: timedOut, asked: asked, hint: hint) } }
 
 /// `10 s`, `0.5 s`.
 func seconds(_ s: Double) -> String { (s == s.rounded() ? "\(Int(s))" : "\(s)") + " s" }
@@ -259,7 +260,7 @@ extension ViyError {
         case .toolsOutdated: "The guest tools in the image are too old and don't know the identifiers of elements. Update them: viy tools update."
         case .accessibilityNotGranted: "This image has no Accessibility permission, so its elements can't be seen. Use an image that has it, for example …-ax."
         case .networkControlOff: "The VM was started without network control. Add network: true to .vm(…)."
-        case .unmappedCharacter: "\(message) type enters only what the US keyboard has; for the rest there are paste and set."
+        case .unmappedCharacter: "\(message) type enters only what the keyboard layout has; for the rest there are paste and set."
         default: description
         }
     }

@@ -15,7 +15,8 @@ public final class ConditionDesk: @unchecked Sendable {
     /// The right time, from what the host said when the request came.
     private struct Right {
         let now: Double, at = ContinuousClock.now
-        var seconds: Double { now + at.duration(to: .now) / .seconds(1) }
+        var age: Double { at.duration(to: .now) / .seconds(1) }
+        var seconds: Double { now + age }
     }
 
     /// After a pause: sets the clock to where it would be, and tells how late it was. `always` is for a clock that nobody has set too.
@@ -25,27 +26,35 @@ public final class ConditionDesk: @unchecked Sendable {
         guard always || ahead != nil else { return 0 }
         let late = now + (ahead ?? 0) - system.clock()
         if abs(late) > 0.5 { try system.setClock(now + (ahead ?? 0)) }
-        if always { pause = late > 0.5 ? (late, Right(now: now), 20) : nil }
+        if always { right = Right(now: now); left = 20; stood = (stood.filter { $0.end.age < Self.memory } + (late > 0.5 ? [(late, Right(now: now))] : [])).suffix(20) }
         return late
     }
 
-    /// The last pause: how late it made the clock, what is right since then, and how often that may still be put right.
-    private var pause: (late: Double, right: Right, left: Int)?
+    /// How long the clock stood in each of the last pauses, what is right since the last one, and how often it may still be put right.
+    private var stood: [(late: Double, end: Right)] = [], right: Right?, left = 0
+    /// Seconds after a pause. By then macOS has asked the network.
+    static let memory = 1800.0
 
-    /// Somebody has set the clock. True when it was late by the length of the pause again, and was put right.
+    /// Somebody has set the clock. True when it was late by the length of the last pauses again, and was put right.
     ///
-    /// The time service of macOS 13.6 counts by itself, and that count stood still during the pause. Some seconds after it Apple's push service tells
-    /// it the time to within 35 seconds. If the pause was shorter it trusts its own count more, puts the clock back, and only asks the network
-    /// again about ten minutes later. It did so five times within 50 ms, each time after the clock had been put right, and then left it. Should it go
-    /// on, somebody has to give in. To start the service anew is worse: it then sets the clock by the date of a file.
+    /// The time service of macOS counts by itself, and that count stood still during the pause. Some seconds after it Apple's push service tells it
+    /// the time to within 35 seconds. If the pause was shorter it trusts its own count more, puts the clock back, and only asks the network again
+    /// ten to twenty minutes later. It did so five or six times within 300 ms, each time after the clock had been put right, and then left it.
+    /// Should it go on, somebody has to give in. To start the service anew is worse: it then sets the clock by the date of a file.
+    /// Until it has asked the network the pauses add up: on 27.3.1 it was 30 s late after 8 s and 22 s. Seen on 13.6 and 27.3.1.
     public func clockWasSet() throws -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard let pause else { return false }
-        let right = pause.right.seconds + (system.load().ahead ?? 0), late = right - system.clock()
-        // Whoever else sets it, a person or the network, has a reason.
-        guard late > 0.5, abs(late - pause.late) < 0.5, pause.left > 0 else { return false }
-        self.pause?.left -= 1
-        try system.setClock(right)
+        guard let right, left > 0, right.age < Self.memory else { return false }
+        let now = right.seconds + (system.load().ahead ?? 0), late = now - system.clock()
+        guard late > 0.5 else { return false }
+        var sum = 0.0
+        // Its count is not exact. Whoever else sets the clock, a person or the network, has a reason.
+        guard stood.reversed().contains(where: { sum += $0.late; return abs(late - sum) < min(1.5, sum / 2) }) else {
+            log(String(format: "somebody has set the clock back by %.1f s; it stood for %@ s in the last pauses", late, stood.map { String(format: "%.1f", $0.late) }.joined(separator: ", ")))
+            return false
+        }
+        left -= 1
+        try system.setClock(now)
         return true
     }
 
@@ -62,7 +71,7 @@ public final class ConditionDesk: @unchecked Sendable {
         let m = system.load(), user = readUser()
         s.unknown = user.problems
         s.language = user.language?.language; s.region = user.language?.region
-        s.appearance = user.appearance; s.accent = user.accent?.word; s.textSize = user.textWord
+        s.appearance = user.appearance; s.accent = user.accent?.word; s.textSize = user.textWord; s.textCorrections = user.corrections.map(TextCorrections.word)
         s.moreContrast = user.moreContrast; s.lessMotion = user.lessMotion; s.lessTransparency = user.lessTransparency
         s.timeZone = system.timeZone()
         if s.timeZone == nil { s.unknown["timeZone"] = "macOS does not tell it" }
@@ -82,8 +91,8 @@ public final class ConditionDesk: @unchecked Sendable {
             case .time: m.ahead != nil
             case .freeSpace: held > 0
             // The runner may have put one back meanwhile, and then there is nothing left to take back.
-            case .appearance, .accent, .moreContrast, .lessMotion, .lessTransparency, .textSize:
-                Self.fields.first { $0.name == n }.map { f in f.get(m.user).map { $0 != f.get(user) } ?? false } ?? false
+            case .appearance, .accent, .textCorrections, .moreContrast, .lessMotion, .lessTransparency, .textSize:
+                Self.fields.first { $0.name == n }.map { f in f.get(m.user) != nil && !f.same(m.user, user) } ?? false
             }
         }
         if let began = m.began, m.boot == system.boot(), let l = user.language, l != began { s.restartPending = true }
@@ -94,7 +103,7 @@ public final class ConditionDesk: @unchecked Sendable {
         do { return try system.userSettings() } catch {
             var s = UserSettings()
             let why = (error as? ViyError)?.message ?? "\(error)"
-            for n in [ConditionName.language, .region, .appearance, .accent, .moreContrast, .lessMotion, .lessTransparency, .textSize] { s.problems[n.rawValue] = why }
+            for n in [ConditionName.language, .region, .appearance, .accent, .textCorrections, .moreContrast, .lessMotion, .lessTransparency, .textSize] { s.problems[n.rawValue] = why }
             return s
         }
     }
@@ -122,8 +131,9 @@ public final class ConditionDesk: @unchecked Sendable {
             if now.language != wanted.language { lost.language = wanted.language }
             if now.appearance != wanted.appearance { lost.appearance = wanted.appearance }
             if now.accent != wanted.accent { lost.accent = wanted.accent }
+            if now.corrections != wanted.corrections { lost.corrections = wanted.corrections }
             if lost == UserSettings() { if sure { return true }; continue }
-            log("settings were not on the disk, written again: \([lost.language?.languages.first, lost.appearance, lost.accent?.word].compactMap { $0 }.joined(separator: ", "))")
+            log("settings were not on the disk, written again: \([lost.language?.languages.first, lost.appearance, lost.accent?.word, lost.corrections.map { "text corrections \(TextCorrections.word($0))" }].compactMap { $0 }.joined(separator: ", "))")
             _ = try? system.setUser(lost)
         }
         return false
@@ -218,10 +228,14 @@ public final class ConditionDesk: @unchecked Sendable {
         let name: ConditionName
         let get: @Sendable (UserSettings) -> String?
         let copy: @Sendable (UserSettings, inout UserSettings) -> Void
+        /// Where the word leaves something out: only this tells whether it is all as it was.
+        var whole: (@Sendable (UserSettings) -> [String: JSONValue]?)?
+        func same(_ a: UserSettings, _ b: UserSettings) -> Bool { whole.map { $0(a) == $0(b) } ?? (get(a) == get(b)) }
     }
     private static let fields = [
         Field(name: .appearance, get: { $0.appearance }, copy: { $1.appearance = $0.appearance }),
         Field(name: .accent, get: { $0.accent?.word }, copy: { $1.accent = $0.accent }),
+        Field(name: .textCorrections, get: { $0.corrections.map(TextCorrections.word) }, copy: { $1.corrections = $0.corrections }, whole: { $0.corrections }),
         Field(name: .moreContrast, get: { $0.moreContrast.map(onOff) }, copy: { $1.moreContrast = $0.moreContrast }),
         Field(name: .lessMotion, get: { $0.lessMotion.map(onOff) }, copy: { $1.lessMotion = $0.lessMotion }),
         Field(name: .lessTransparency, get: { $0.lessTransparency.map(onOff) }, copy: { $1.lessTransparency = $0.lessTransparency }),
@@ -233,7 +247,7 @@ public final class ConditionDesk: @unchecked Sendable {
     private func changeUser(_ c: ConditionChange, _ reset: Bool, _ m: inout ConditionMemory) throws -> [ConditionStep] {
         var wanted = UserSettings()
         wanted.appearance = c.appearance?.rawValue; wanted.accent = c.accent.map { .init(number: $0.number) }; wanted.textSize = c.textSize?.category
-        wanted.moreContrast = c.moreContrast; wanted.lessMotion = c.lessMotion; wanted.lessTransparency = c.lessTransparency
+        wanted.corrections = c.textCorrections.map(TextCorrections.all); wanted.moreContrast = c.moreContrast; wanted.lessMotion = c.lessMotion; wanted.lessTransparency = c.lessTransparency
         let named = Set(Self.fields.filter { $0.get(wanted) != nil }.map(\.name)), tongue = c.language != nil || c.region != nil
         if reset {
             for f in Self.fields where !named.contains(f.name) { f.copy(m.user, &wanted) }
@@ -257,7 +271,8 @@ public final class ConditionDesk: @unchecked Sendable {
         for f in Self.fields {
             guard let want = f.get(wanted) else { continue }
             guard let have = f.get(now) else { steps.append(Self.unknown(f.name, why(f.name))); continue }
-            if want == have {
+            // Who asks for "on" has it already without a setting; what goes back has to be the same again.
+            if named.contains(f.name) ? want == have : f.same(wanted, now) {
                 if named.contains(f.name) { steps.append(ConditionStep(f.name, .already, value: have)) }
             } else { f.copy(wanted, &change) }
         }
@@ -287,7 +302,7 @@ public final class ConditionDesk: @unchecked Sendable {
             do { told = try system.setUser(change) } catch { broken = (error as? ViyError)?.message ?? "\(error)" }
             // Another process has the old values for a moment.
             let end = ContinuousClock.now + .seconds(3)
-            func done() -> Bool { (change.language == nil || after.language == change.language) && Self.fields.allSatisfy { f in f.get(change).map { $0 == f.get(after) } ?? true } }
+            func done() -> Bool { (change.language == nil || after.language == change.language) && Self.fields.allSatisfy { f in f.get(change) == nil || f.same(change, after) } }
             after = readUser()
             while !done(), told.problems.isEmpty, broken == nil, .now < end { usleep(200_000); after = readUser() }
 
@@ -298,12 +313,12 @@ public final class ConditionDesk: @unchecked Sendable {
             if let l = change.language {
                 for n in languageNames { add(n, after.language == l, n == .language ? after.language?.language : after.language?.region, back: n == .language ? c.language == nil : c.region == nil, true) }
             }
-            for f in Self.fields where f.get(change) != nil { add(f.name, f.get(after) == f.get(change), f.get(after), back: !named.contains(f.name), told.late.contains(f.name.rawValue)) }
+            for f in Self.fields where f.get(change) != nil { add(f.name, f.same(after, change), f.get(after), back: !named.contains(f.name), told.late.contains(f.name.rawValue)) }
         }
         // What is as it was before needs no memory any more. What could not be read, or did not go back, is still to be taken back.
         let kept = m
         if m.user.language == after.language { m.user.language = nil }
-        for f in Self.fields where !later.contains(f.name) && f.get(m.user) != nil && f.get(m.user) == f.get(after) { f.copy(UserSettings(), &m.user) }
+        for f in Self.fields where !later.contains(f.name) && f.get(m.user) != nil && f.same(m.user, after) { f.copy(UserSettings(), &m.user) }
         if m != kept { try system.save(m) }
         return steps
     }

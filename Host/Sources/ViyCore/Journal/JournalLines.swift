@@ -13,6 +13,7 @@ extension InputAction {
         case .scroll(_, _, let direction, let amount): "scroll \(direction.rawValue) \(amount)"
         case .key(let k): "key \(k)"
         case .type(let s): "type \(text(s))"
+        case .secret(_, let field): "type the \(field)"
         case .paste(let s): "paste \(text(s))"
         case .chooseFile(let path, _): "choose file \(path)"
         case .wait(let ms): "pause \(ms) ms"
@@ -36,12 +37,12 @@ extension JournalEntry {
         case "input": if let i: Input = try? p.decode() { return i.actions.map(\.words).joined(separator: "; ") }
         case "element action": if let r: ElementActionRequest = try? p.decode() { return "\(r.action.rawValue) \(r.ref)" + (r.value.map { " \"\($0)\"" } ?? "") }
         case "wait for": if let r: WaitRequest = try? p.decode() { return "wait for " + r.conditions.map(\.words).joined(separator: r.mode == .all ? " and " : " or ") }
-        case "exec", "exec start", "exec root": if let r: ExecRequest = try? p.decode() { return ([r.root == true ? "run as root" : "run"] + [r.shell ?? r.command?.joined(separator: " ") ?? r.id].compactMap { $0.map { String($0.prefix(120)) } }).joined(separator: " ") }
+        case "exec", "exec start", "exec secret", "exec root": if let r: ExecRequest = try? p.decode() { return ([r.root == true ? "run as root" : "run"] + [r.shell ?? r.command?.joined(separator: " ") ?? r.id].compactMap { $0.map { String($0.prefix(120)) } }).joined(separator: " ") }
         case "copy": if let r: CopyRequest = try? p.decode() { return r.direction == .toVM ? "copy \(r.hostPath) to the VM, \(r.vmPath)" : "copy \(r.vmPath) from the VM to \(r.hostPath)" }
         case "type credential": return "type \(text("field") ?? "?") of the account \(text("account") ?? "?")"
         case "permission": return "\(p["revoke"]?.bool == true ? "take" : "give") the permission \(text("permission") ?? "?") \(p["revoke"]?.bool == true ? "from" : "to") \(text("app") ?? "?")"
         case "clone": return "clone \(text("source") ?? "?") as \(text("name") ?? "?")"
-        case "policy": return "\(Self.answers[text("answer") ?? ""] ?? "decided"): \(text("rule") ?? "?") for \(text("for") ?? "?")" + ((text("path") ?? text("account")).map { ", \($0)" } ?? "")
+        case "policy": return "\(Self.answers[text("answer") ?? ""] ?? "decided"): \(text("rule") ?? "?") for \(text("for") ?? "?")" + ([text("path") ?? text("account"), text("place").map { "in \($0)" }].compactMap { $0 }.map { ", \($0)" }.joined())
         case "policy.rules": if let r: Policy = try? p.decode() { return "rules for agents: \(r.preset?.rawValue ?? PolicyKind.allCases.filter { r.decision($0) != .allow }.map { "\($0.rawValue) \(r.decision($0).rawValue)" }.joined(separator: ", "))" }
         default: break
         }

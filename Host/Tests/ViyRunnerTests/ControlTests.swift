@@ -40,10 +40,10 @@ import ViyProtocol
         c.take(at: t); #expect(!c.holds(since: first) && c.holds(since: c.period))
     }
 
-    @Test(arguments: ["vm.input", "vm.element_action", "vm.type_credential", "vm.exec", "vm.exec_start", "vm.exec_root", "vm.update_tools", "vm.apply_settings", "vm.request_accessibility", "vm.copy", "vm.stop"])
+    @Test(arguments: ["vm.input", "vm.element_action", "vm.type_credential", "vm.exec", "vm.exec_start", "vm.exec_secret", "vm.exec_root", "vm.update_tools", "vm.apply_settings", "vm.request_accessibility", "vm.copy", "vm.stop", "vm.pause", "vm.resume"])
     func actionsAreRefused(method: String) { #expect(Control.acts(Request(id: 1, method: method, params: .object([:])))) }
 
-    @Test(arguments: ["vm.state", "vm.screenshot", "vm.events", "vm.elements", "vm.wait_for", "vm.show", "vm.hide", "vm.show_events"])
+    @Test(arguments: ["vm.state", "vm.screenshot", "vm.events", "vm.elements", "vm.wait_for", "vm.show", "vm.hide", "vm.show_events", "vm.ip"])
     func lookingIsAllowed(method: String) { #expect(!Control.acts(Request(id: 1, method: method, params: .object([:])))) }
 
     @Test func directionAndForceDecide() {
@@ -55,6 +55,10 @@ import ViyProtocol
 
     @Test @MainActor func theStripTellsWhoControls() { Speech.test(in: .en) {
         #expect(Strip.look(.watching).controlling == false && Strip.look(.watching).button == nil)
+        #expect(Strip.look(.controlling, paused: true).text.contains("stands still") && Strip.look(.watching, paused: true).button == "Continue")
+        // Control goes back also from a paused machine, so its warning is seen there too.
+        let warned = Strip.look(.returning(7), paused: true)
+        #expect(warned.text.contains("7 s") && warned.controlling && warned.button == "Keep Control" && Strip.look(.waiting, paused: true).text.contains("agent is waiting"))
         #expect(Strip.look(.watching, hint: true).text.contains("Turn control on"))
         #expect(Strip.look(.controlling).button == nil && Strip.look(.controlling).controlling)
         #expect(Strip.look(.waiting).button == "Give Control Back" && Strip.look(.returning(7)).button == "Continue")

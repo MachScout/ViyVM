@@ -10,7 +10,12 @@ import ViyCore
     }
 
     /// What the strip says; `hint` is the short answer to a click while only watching.
-    static func look(_ phase: Control.Phase, hint: Bool = false, shortcuts: Bool = false) -> Look {
+    static func look(_ phase: Control.Phase, hint: Bool = false, shortcuts: Bool = false, paused: Bool = false) -> Look {
+        if paused {
+            // Control goes back also from a paused machine, and never without a warning.
+            if case .returning(let s) = phase { return Look(symbol: "clock", text: tr("Paused · The agent is waiting · Control returns automatically in %1 s", s), controlling: true, button: tr("Keep Control")) }
+            return Look(symbol: "pause.circle", text: phase == .waiting ? tr("Paused · The agent is waiting") : tr("Paused · The machine stands still"), controlling: false, button: tr("Continue"))
+        }
         let out = shortcuts ? tr(" · ⌃⌥⎋ gives control back") : ""
         return switch phase {
         case .watching, .over:

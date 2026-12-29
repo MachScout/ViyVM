@@ -57,6 +57,13 @@ public final class BackgroundCommands: @unchecked Sendable {
         return CommandState(id: e.id, running: true, seconds: 0)
     }
 
+    /// Whether it waits for an answer of macOS. Its question may be old, so the log goes back further than for one that somebody waits for.
+    public func waits(_ id: String) throws -> Bool {
+        lock.lock(); let e = entries.first { $0.id == id }; lock.unlock()
+        guard let e, e.command.status == nil else { return false }
+        return try CommandRunner.waits(e.command, back: 600) { try CommandRunner.run($0, timeout: 6) }
+    }
+
     public func look(_ r: CommandRequest) throws -> CommandState {
         lock.lock(); let e = entries.first { $0.id == r.id }, known = entries.map(\.id); lock.unlock()
         guard let e else {

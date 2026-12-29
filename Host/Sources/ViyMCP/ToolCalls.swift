@@ -7,9 +7,10 @@ import ViyProtocol
 protocol VMAccess: Sendable {
     func list() -> [VMSummary]
     func clone(_ source: String, to name: String, _ identity: IdentityChoice, state: Bool) throws
-    func start(_ name: String, wait: Bool, fresh: Bool, network: Bool) throws
+    func start(_ name: String, wait: Bool, fresh: Bool, network: Bool, recovery: Bool) throws
     func stop(_ name: String, force: Bool, save: Bool) throws
-    func delete(_ name: String) throws
+    /// The answer is what stays of it, if there is something to know.
+    func delete(_ name: String) throws -> String?
     func state(_ name: String) throws -> (state: VMState, error: ViyError?)
     func credentials() throws -> [CredentialSummary]
     /// See `AccountNote`.
@@ -19,6 +20,8 @@ protocol VMAccess: Sendable {
     func allow(_ kinds: [PolicyKind], vm: String?, _ what: String) throws
     /// The same for a file on this Mac. Call the answer right before writing.
     func allowWriting(_ path: String, vm: String) throws -> () throws -> Void
+    /// The same for a project to build on this Mac.
+    func allowBuilding(_ path: String, vm: String) throws -> @Sendable () throws -> Void
     /// Throws while macOS keeps the folder with the VMs closed; see `Home.checkAccess`.
     func check() throws
 }
@@ -27,6 +30,7 @@ extension VMAccess {
     func accountNote(_ name: String) -> String? { nil }
     func allow(_ kinds: [PolicyKind], vm: String?, _ what: String) throws {}
     func allowWriting(_ path: String, vm: String) throws -> () throws -> Void { {} }
+    func allowBuilding(_ path: String, vm: String) throws -> @Sendable () throws -> Void { {} }
     func check() throws {}
 }
 
@@ -50,16 +54,16 @@ struct HomeAccess: VMAccess {
         try allow([.make], vm: nil, "make the VM \(name) from \(source)")
         try home.clone(source, to: name, identity: identity, state: state)
     }
-    func start(_ name: String, wait: Bool, fresh: Bool, network: Bool) throws {
+    func start(_ name: String, wait: Bool, fresh: Bool, network: Bool, recovery: Bool) throws {
         if case (let mac?, let vm) = try Mac.split(name) {
-            try desk.pass([.power] + (network ? [.network] : []) + (fresh ? [.delete] : []), vm: nil, far: name, "start \(name)\(network ? " with network control" : "")\(fresh ? ", and delete its saved state" : "")")
-            return try far.start(mac, vm, wait: wait, fresh: fresh, network: network)
+            try desk.pass([.power] + (network ? [.network] : []) + (fresh ? [.delete] : []), vm: nil, far: name, "start \(name)\(recovery ? " into macOS Recovery" : "")\(network ? " with network control" : "")\(fresh ? ", and delete its saved state" : "")")
+            return try far.start(mac, vm, wait: wait, fresh: fresh, network: network, recovery: recovery)
         }
         let vm = try home.open(.vms, name), forgets = fresh && vm.savedAt != nil
         // Not left to `Home.start`: the VM may be off a moment later, and then it would start without an answer.
         if VMLock.isHeld(vm.url) { throw ViyError(.vmInUse, "\"\(name)\" is already running.", hint: "See: viy list") }
-        try allow([.power] + (network ? [.network] : []) + (forgets ? [.delete] : []), vm: name, "start \(name)\(network ? " with network control" : "")\(forgets ? ", and delete its saved state" : "")")
-        try home.start(name, executable: executable, fresh: fresh, network: network, waitForGuest: wait)
+        try allow([.power] + (network ? [.network] : []) + (forgets ? [.delete] : []), vm: name, "start \(name)\(recovery ? " into macOS Recovery" : "")\(network ? " with network control" : "")\(forgets ? ", and delete its saved state" : "")")
+        try home.start(name, executable: executable, fresh: fresh, network: network, recovery: recovery, waitForGuest: wait)
     }
     func stop(_ name: String, force: Bool, save: Bool) throws {
         if case (let mac?, let vm) = try Mac.split(name) {
@@ -68,19 +72,24 @@ struct HomeAccess: VMAccess {
         }
         try home.stop(name, force: force, save: save, client: client)
     }
-    func delete(_ name: String) throws {
+    func delete(_ name: String) throws -> String? {
         if case (let mac?, let vm) = try Mac.split(name) {
             try desk.pass([.delete], vm: nil, far: name, "delete \(name)")
-            return try far.delete(mac, vm)
+            try far.delete(mac, vm); return nil
         }
-        if try VMLock.isHeld(home.open(.vms, name).url) { throw ViyError(.vmInUse, "\"\(name)\" is running or being copied.", hint: "Stop it first.") }
+        let vm = try home.open(.vms, name)
+        if VMLock.isHeld(vm.url) { throw ViyError(.vmInUse, "\"\(name)\" is running or being copied.", hint: "Stop it first.") }
         try allow([.delete], vm: name, "delete \(name)")
         try home.deleteVM(name)
+        return AccountUse.afterDeleting(name, names: MacAccount.names(vm: name, vm.meta), home)
     }
     func allow(_ kinds: [PolicyKind], vm: String?, _ what: String) throws { try desk.pass(kinds, vm: vm, what) }
     func allowWriting(_ path: String, vm: String) throws -> () throws -> Void {
         guard try Mac.split(vm).mac == nil else { return try desk.passWriting(path, vm: nil) { _ = try desk.passFiles([FileUse(path, writes: true)], far: vm) } }
         return try desk.passWriting(path, vm: vm) { _ = try call(vm, HostFileRequest.method, JSONValue(encoding: HostFileRequest(path: path)), timeout: 30) }
+    }
+    func allowBuilding(_ path: String, vm: String) throws -> @Sendable () throws -> Void {
+        try Mac.split(vm).mac == nil ? desk.passBuild(path, vm: vm) : desk.passBuild(path, vm: nil, far: vm)
     }
     func state(_ name: String) throws -> (state: VMState, error: ViyError?) {
         if case (let mac?, let vm) = try Mac.split(name) { return try far.state(mac, vm) }
@@ -89,7 +98,7 @@ struct HomeAccess: VMAccess {
     func credentials() throws -> [CredentialSummary] { try Credentials.store().list() + far.credentials() }
     func accountNote(_ name: String) -> String? {
         if case (let mac?, let vm)? = try? Mac.split(name) { return far.note(mac, vm) }
-        return AccountNote.text(name, home)
+        return AccountNote.once(name, home)
     }
     /// A connection of its own for every call: a long wait must not hold up the others.
     func call(_ vm: String, _ method: String, _ params: JSONValue, timeout: Double) throws -> (result: JSONValue, data: Data?) {
@@ -136,7 +145,7 @@ final class ToolCalls: @unchecked Sendable {
         struct Failed: Decodable { var error: ViyError }
         let error = r.isError == true ? texts.first.flatMap { try? JSONDecoder().decode(Failed.self, from: Data($0.utf8)).error } : nil
         let own = ["vm_clone", "vm_start", "vm_stop", "vm_delete"].contains(name)
-        return JournalEntry(time: began.timeIntervalSince1970, seconds: Date().timeIntervalSince(began), client: client, vm: a["vm"]?.string, action: name, params: own ? a.without("vm") : nil, error: error,
+        return JournalEntry(time: began.timeIntervalSince1970, seconds: Date().timeIntervalSince(began), client: client, vm: a["vm"]?.string, action: name, params: own ? a.without("vm") : name == "vm_debug_run" ? DebugTools.told(a) : nil, error: error,
                             size: JournalSize(asked: json(a.all).count, text: texts.reduce(0) { $0 + $1.count }, pictures: pictures.isEmpty ? nil : pictures))
     }
 
@@ -186,8 +195,16 @@ final class ToolCalls: @unchecked Sendable {
         case "vm_start":
             let vm = try a.need("vm")
             forget(vm)
-            try access.start(vm, wait: a["wait"]?.bool ?? true, fresh: a["fresh"]?.bool ?? false, network: a["network"]?.bool ?? false)
-            return [.text((["Started \(vm)."] + [access.accountNote(vm)].compactMap { $0 }).joined(separator: "\n"))]
+            let recovery = a["recovery"]?.bool ?? false
+            try access.start(vm, wait: a["wait"]?.bool ?? true, fresh: a["fresh"]?.bool ?? false, network: a["network"]?.bool ?? false, recovery: recovery)
+            return [.text((["Started \(vm)\(recovery ? " into macOS Recovery. There are no guest tools here: use vm_screenshot, vm_input by coordinates and waits for a text" : "")."] + [access.accountNote(vm)].compactMap { $0 }).joined(separator: "\n"))]
+        case "vm_pause":
+            let vm = try a.need("vm")
+            switch try a.need("action") {
+            case "pause": _ = try call("vm.pause", JSONValue.object([:]), Home.pausePatience); return [.text("Paused \(vm).")]
+            case "resume": _ = try call("vm.resume", JSONValue.object([:]), Home.pausePatience); return [.text("\(vm) goes on.")]
+            case let other: throw ViyError(.badRequest, "action is pause or resume, not \(other).")
+            }
         case "vm_stop":
             let vm = try a.need("vm")
             let save = a["save"]?.bool ?? false, force = a["force"]?.bool ?? false
@@ -195,11 +212,11 @@ final class ToolCalls: @unchecked Sendable {
             try access.stop(vm, force: force, save: save)
             forget(vm)
             return [.text(save ? "Saved \(vm). vm_start goes on from here." : "Stopped \(vm).")]
-        case "vm_delete": try access.delete(a.need("vm")); return [.text("Deleted \(try a.need("vm")).")]
+        case "vm_delete": return [.text((["Deleted \(try a.need("vm"))."] + [try access.delete(a.need("vm"))].compactMap { $0 }).joined(separator: "\n"))]
         case "vm_state":
             let vm = try a.need("vm"), (state, error) = try access.state(vm)
             if state.isOff { return [.text(Self.json(VMSummary(name: vm, kind: "vm", state: state.rawValue, error: error)))] }
-            return [.text((try call("vm.state", ["all": a["all"]?.bool ?? false]).result.decode() as VMStatus).lines.joined(separator: "\n"))]
+            return [.text((try call("vm.state", ["all": a["all"]?.bool ?? false, "address": true]).result.decode() as VMStatus).lines.joined(separator: "\n"))]
         case "vm_screenshot":
             var r = ScreenshotRequest(region: try a["region"]?.decode(), maxWidth: try a["maxWidth"]?.decode())
             if let window = a["window"]?.string {
@@ -293,8 +310,17 @@ final class ToolCalls: @unchecked Sendable {
             return [.text(Self.json(try call("vm.copy", r, 6 * 3600).result))]
         default:
             // Tools with a file of their own.
+            var allowed = a, still: @Sendable () throws -> Void = {}
             if let path = ToolPolicy.writes[name].flatMap({ a[$0]?.string }) { try access.allowWriting((path as NSString).expandingTildeInPath, vm: a.need("vm"))() }
-            for file in ToolList.files { if let r = try file.answer(name, a, { try call($0, $1, $2).result }) { return r } }
+            if let key = ToolPolicy.builds[name] {
+                let vm = try a.need("vm"), path = try DebugTools.check(a.need(key), a)
+                // What can't work is not worth a question.
+                try DebugRun.check(call("vm.state", DebugRun.question).result.decode())
+                still = try access.allowBuilding(path, vm: vm)
+                // Looked for again, a folder could have another project by now.
+                allowed = a.with(key, path)
+            }
+            for file in ToolList.files { if let r = try XcodeProject.$still.withValue(still, operation: { try file.answer(name, allowed, { try call($0, $1, $2).result }) }) { return r } }
             throw ViyError(.internalError, "\(name) is not made yet.")
         }
     }
@@ -332,7 +358,7 @@ final class ToolCalls: @unchecked Sendable {
 
     // MARK: Network
 
-    private static let acting: Set = ["vm_input", "vm_element_action", "vm_type_credential", "vm_exec", "vm_copy", "vm_permission"]
+    private static let acting: Set = ["vm_input", "vm_element_action", "vm_type_credential", "vm_exec", "vm_copy", "vm_permission", "vm_debug_run"]
     private func networkMark(_ vm: String) -> String? { lock.lock(); defer { lock.unlock() }; return networkBefore[vm] }
     private func networkPage(_ vm: String, _ r: NetworkLogRequest) throws -> NetworkLogPage { try access.call(vm, "vm.net_log", JSONValue(encoding: r), timeout: 10).result.decode() }
 
@@ -411,6 +437,8 @@ final class ToolCalls: @unchecked Sendable {
     struct Arguments {
         let all: [String: JSONValue]
         init(_ a: [String: Value]) { all = (try? JSONValue(encoding: a).decode()) ?? [:] }
+        private init(all: [String: JSONValue]) { self.all = all }
+        func with(_ k: String, _ v: String) -> Self { Self(all: all.merging([k: .string(v)]) { $1 }) }
         subscript(_ k: String) -> JSONValue? { all[k] == .null ? nil : all[k] }
         func need(_ k: String) throws -> String {
             guard let s = self[k]?.string, !s.isEmpty else { throw ViyError(.badRequest, "\(k) is missing.") }

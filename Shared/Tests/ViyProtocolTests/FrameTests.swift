@@ -65,6 +65,14 @@ import Testing
         #expect(throws: (any Error).self) { try JSONDecoder().decode(InputAction.self, from: Data(#"{"action":"fly"}"#.utf8)) }
     }
 
+    /// As JSON it is still something to type, so older programs take it too.
+    @Test func aSecretIsTypedAndNotTold() throws {
+        let all = [InputAction.type("a"), .secret("b7", field: "password")], params = try JSONValue(encoding: ["actions": all])
+        #expect(try params["actions"]?.decode([InputAction].self) == all)
+        #expect(try InputAction.told(params)["actions"]?.decode([InputAction].self) == [.type("a"), .secret("‹macos.password›", field: "password")])
+        #expect(InputAction.told(.object(["x": .int(1)])) == .object(["x": .int(1)]))
+    }
+
     @Test func actionsThatLookFirst() throws {
         let json = #"[{"action":"click","element":{"name":"Save","role":"Button"},"count":2,"ms":300},{"action":"move","element":{"ref":"e-1"}},{"action":"wait","for":{"kind":"still"}},{"action":"wait","for":{"kind":"window","app":"X"},"ms":9},{"action":"wait","ms":5}]"#
         let got = try JSONDecoder().decode([InputAction].self, from: Data(json.utf8))

@@ -17,6 +17,9 @@ import ViyProtocol
             #expect(e.code == .toolsOutdated && e.message.contains("0.1.0") && e.hint == "Update them: viy tools update <vm>")
         }
         #expect(throws: ViyError.self) { try ConditionMethods.need(nil) }
+        // They would answer as if all were done.
+        #expect { try ConditionMethods.need(hello([.conditions]), for: .init(textCorrections: false)) } throws: { ($0 as? ViyError)?.message.contains("don't know text corrections") == true }
+        try ConditionMethods.need(hello([.conditions]), for: .init(appearance: .dark)); try ConditionMethods.need(hello([.conditions, .textCorrections]), for: .init(textCorrections: false))
     }
 
     /// A restart or another look in the middle of a way through System Settings would spoil it.

@@ -80,6 +80,8 @@ public struct VMMeta: Codable, Sendable, Equatable {
     public var toolsCan: [String]?
     /// Its guest tools have proven that they are the real ones, so nobody is believed there without that any more. Copies keep it.
     public var provenTools: Bool?
+    /// Guest tools have answered in it, or in what it was copied from. Otherwise nobody knows whether there are any.
+    public var hasTools: Bool { toolsVersion != nil || toolsCan != nil }
     /// macOS is installed, and a person still has to go through its first start.
     public var needsSetup: Bool?
     /// The same image in a registry, when it was pushed or pulled.
@@ -138,4 +140,14 @@ public struct VMBundle: Sendable {
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]; e.dateEncodingStrategy = .iso8601; return e
     }()
     static let decoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
+}
+
+/// Which file or folder it is, whatever its path is called.
+public struct FileID: Equatable, Sendable { var disk: dev_t, node: ino_t }
+extension URL {
+    /// Nil when nothing is there.
+    public var fileID: FileID? {
+        var s = stat()
+        return stat(path, &s) == 0 ? FileID(disk: s.st_dev, node: s.st_ino) : nil
+    }
 }

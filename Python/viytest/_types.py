@@ -257,10 +257,14 @@ class Ran:
     timed_out: bool = False
     #: Longer output than what is here was cut.
     truncated: bool = False
+    #: The question of macOS that the command waited for, in the words on the screen of the VM; the command was ended because of it.
+    asked: Optional[str] = None
+    #: What to do then, or what else may have been in the way of the command.
+    hint: Optional[str] = None
 
     @classmethod
     def decode(cls, d: Json) -> "Ran":
-        return cls(d["status"], d["output"], d["errors"], d.get("timedOut", False), d.get("truncated", False))
+        return cls(d["status"], d["output"], d["errors"], d.get("timedOut", False), d.get("truncated", False), d.get("asked"), d.get("hint"))
 
 
 def _clock(date: str) -> str:

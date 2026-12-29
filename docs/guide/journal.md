@@ -27,7 +27,7 @@ VM test-1  from sequoia  macOS 15.6.1  since 2026-12-25 18:54:03  …/journal/20
 - `viy journal --mac studio` reads the journals of [another Mac](macs.md): they stay where the VM is.
 - `mcp-…` is an agent, `cli-…` the command line, `test-…` a test, `person` somebody at the window or in ViyVM.app. An agent that runs `viy`
   in a shell of this Mac looks like the command line.
-- Values of accounts are never in it. Everything else that was typed or run is, also a password that somebody typed as ordinary text, and
-  the beginning of the answers. Only you can read the files.
+- Values of accounts are never in it, nor are the arguments and variables of [builds from Xcode](xcode.md). Everything else that was typed
+  or run is, also a password that somebody typed as ordinary text, and the beginning of the answers. Only you can read the files.
 - They are in the folder `journal` next to the images, one JSON object in a line, and stay when the VM is deleted: for 30 days, and not more
   than 200 MB in all.

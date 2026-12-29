@@ -54,7 +54,7 @@ public struct TestMaker {
     }
 
     private static func does(_ e: JournalEntry) -> Bool {
-        ["vm.input", "vm.element_action", "vm.type_credential", "vm.exec", "vm.exec_start", "vm.exec_root", "vm.permission", "vm.net_set", "vm.conditions_set"].contains(e.action) || e.action == "vm.copy" && e.params?["direction"]?.string == "to_vm"
+        ["vm.input", "vm.element_action", "vm.type_credential", "vm.exec", "vm.exec_start", "vm.exec_secret", "vm.exec_root", "vm.permission", "vm.net_set", "vm.conditions_set"].contains(e.action) || e.action == "vm.copy" && e.params?["direction"]?.string == "to_vm"
     }
 
     /// For an element that is not there any more, or that nobody could look for: where it was when it was used, or else in the application used last.
@@ -87,6 +87,7 @@ public struct TestMaker {
             credential(r, hit(1).map(seen))
         case "vm.wait_for": if let r: WaitRequest = try? p.decode() { waited(r, e, hit) }
         case "vm.exec", "vm.exec_root", "vm.exec_start": if let r: ExecRequest = try? p.decode() { run(r, e) }
+        case "vm.exec_secret": add(nil, note: "A build of an Xcode project ran here: \(((try? p.decode()) as ExecRequest?)?.command?.joined(separator: " ") ?? "?"). Its arguments and variables were not written down.")
         case "vm.exec_look": if p["stop"]?.bool == true { add(nil, note: "The agent ended here the command that it had started in the background.") }
         case "vm.copy": if let r: CopyRequest = try? p.decode() { copy(r) }
         case "vm.permission": if let r: PermissionRequest = try? p.decode() { add(.permission(r.permission, app: r.app, on: r.revoke != true)); focus = nil }
@@ -99,7 +100,7 @@ public struct TestMaker {
                 guard let app = part.window?.app ?? part.app else { continue }
                 for x in part.elements { listed[x.ref] = (TestApp(id: app.bundleID, name: app.name), x) }
             }
-        case "vm.record_start", "vm.net_capture_start", "vm.stop", "vm.request_accessibility", "vm.update_tools", "vm.apply_settings": break
+        case "vm.record_start", "vm.net_capture_start", "vm.stop", "vm.pause", "vm.resume", "vm.request_accessibility", "vm.update_tools", "vm.apply_settings": break
         case let other where other.hasPrefix("vm.system_"): comparedSystem = true
         case let other: if !Sorting.looks.contains(other) { unknown.insert(other) }
         }
@@ -154,7 +155,7 @@ public struct TestMaker {
                 }
                 focus = nil
             case .key(let k): keys(k, there, first: n == 1)
-            case .type(let t): enter(t, there, paste: false)
+            case .type(let t), .secret(let t, _): enter(t, there, paste: false)
             case .paste(let t): enter(t, there, paste: true)
             case .chooseFile(let path, _): add(.chooseFile(path), note: Changing.has(path) ? Changing.note : nil); focus = nil
             case .wait(let ms): paused += Double(ms) / 1000
@@ -320,7 +321,7 @@ public struct TestMaker {
 
     private mutating func run(_ r: ExecRequest, _ e: JournalEntry) {
         let line = r.shell ?? r.command?.map(ShellLine.quoted).joined(separator: " ") ?? "", asRoot = r.root == true
-        if checks.contains(line) { return }
+        if checks.contains(line) || DebugRun.isEnding(line) { return }
         if r.background == true {
             guard let id = e.result?["id"]?.string else { return }
             return add(.start(r.command.map(GuestCommand.program) ?? .line(line), id: id, tellsEnd: false, asRoot: asRoot), note: note(line))

@@ -7,13 +7,13 @@ extension GuestDriver {
     /// Runs a command with sudo in the front Terminal. The password is typed only when its prompt is on the screen.
     /// `asksAgain` is the prompt of the command itself, which wants the same password.
     public func sudo(_ command: String, _ account: GuestAccount, asksAgain: String? = nil, done: String, _ seconds: Double) throws {
-        let password = InputAction.type(account.password.reveal())
+        self.account = account
         try input(.type("clear; sudo -k; sudo \(command)\n"))
         try wait("password prompt", 15) { t in t.contains { $0.text.contains("Password") } ? true : nil }
-        try input(password, .key("return"))
+        try input(account.typed(.password), .key("return"))
         if let asksAgain {
             try wait("second prompt", 15) { t in t.contains { $0.text.localizedCaseInsensitiveContains(asksAgain) } ? true : nil }
-            try input(password, .key("return"))
+            try input(account.typed(.password), .key("return"))
         }
         try wait(done, seconds) { t in t.contains { $0.text.contains(done) } ? true : nil }
     }
@@ -31,40 +31,50 @@ extension GuestDriver {
     }
 
     /// Setup Assistant leaves a machine that asks for the password at every start, until it is told otherwise.
-    private func logIn(_ account: GuestAccount) throws {
+    /// True when it did so.
+    func logIn(_ account: GuestAccount) throws -> Bool {
+        self.account = account
         let asks = try wait("desktop or login window", 180) { t -> Bool? in
             if menu(of: "Finder", in: t) != nil { return false }
             return Self.loginWindow(t) ? true : nil
         }
-        guard asks else { return }
+        guard asks else { return false }
         // The window shows before it listens, so the first letters may get lost. Three tries: more could lock the user out.
         for n in 1...3 {
             let field = try texts().first { $0.text.contains("Enter Password") }.map { ($0.frame.x + $0.frame.width / 2, $0.frame.y + $0.frame.height / 2) }
             if n == 1 { Thread.sleep(forTimeInterval: 2) }
             if let field { try input(.click(x: field.0, y: field.1)) }
             Thread.sleep(forTimeInterval: 0.5)
-            try input(.key("cmd+a"), .key("delete"), .type(account.password.reveal()), .key("return"))
+            try input(.key("cmd+a"), .key("delete"), account.typed(.password), .key("return"))
             log("logging in, try \(n)")
             for _ in 0..<15 {
                 Thread.sleep(forTimeInterval: 1)
-                if !Self.stillAtLoginWindow(try texts()) { return }
+                if !Self.stillAtLoginWindow(try texts()) { return true }
             }
         }
-        throw ViyError(.vmFailed, "macOS does not take the password of the user \(account.user) at the login window.", hint: "Look at the screen of the VM.")
+        throw ViyError(.vmFailed, "macOS does not take the password of the account at the login window.", hint: "Look at the screen of the VM.")
+    }
+
+    /// From now on macOS logs in by itself and doesn't lock its screen. Works in the front Terminal.
+    func stopAsking(_ account: GuestAccount) throws {
+        // The marker is computed, so the typed command itself never matches. And the shell knows the user, so no journal has to.
+        try sudo("sysadminctl -autologin set -userName \"$USER\" -password -; echo LOGIN$((41+1))", account, asksAgain: "password for", done: "LOGIN42", 40)
+        try input(.type("clear; sysadminctl -screenLock off -password -; echo LOCK$((41+1))\n"))
+        try wait("prompt of the screen lock", 15) { t in t.contains { $0.text.localizedCaseInsensitiveContains("password") && !$0.text.contains("sysadminctl") } ? true : nil }
+        try input(account.typed(.password), .key("return"))
+        try wait("LOCK42", 40) { t in t.contains { $0.text.contains("LOCK42") } ? true : nil }
     }
 
     /// From a desktop without guest tools to one that comes up with them by itself after every start. Ends shut down.
-    func installTools(disk: URL, account: GuestAccount, autoLogin: Bool) throws {
-        try start(disks: [disk]); try logIn(account); try waitDesktop(180); try open("Terminal")
+    /// Without `autoLogin` macOS is told to log in by itself only when it has asked for the password.
+    /// Tells whether they have Accessibility already, for a machine that had guest tools before remembers that; nil when they did not say.
+    @discardableResult
+    func installTools(disk: URL, account: GuestAccount, autoLogin: Bool? = nil) throws -> Bool? {
+        try start(disks: [disk]); let asked = try logIn(account); try waitDesktop(180); try open("Terminal")
         try sudo("'/Volumes/ViyVM Guest Tools/install.sh'", account, done: "ViyVM guest tools installed", 60)
         _ = try until("both parts connected", 30) { try status().guest.count == 2 ? true : nil }
-        if autoLogin {
-            // The marker is computed, so the typed command itself never matches.
-            try sudo("sysadminctl -autologin set -userName \(account.user) -password -; echo LOGIN$((41+1))", account, asksAgain: "password for", done: "LOGIN42", 40)
-            try input(.type("clear; sysadminctl -screenLock off -password -; echo LOCK$((41+1))\n"))
-            try wait("prompt of the screen lock", 15) { t in t.contains { $0.text.localizedCaseInsensitiveContains("password") && !$0.text.contains("sysadminctl") } ? true : nil }
-            try input(.type(account.password.reveal()), .key("return"))
-            try wait("LOCK42", 40) { t in t.contains { $0.text.contains("LOCK42") } ? true : nil }
+        if autoLogin ?? asked {
+            try stopAsking(account)
         }
         let settings: [String: String] = try client.call("vm.apply_settings", timeout: 100).result.decode()
         for (k, v) in settings.sorted(by: { $0.key < $1.key }) where v != "ok" { log("setting \(k): \(v)") }
@@ -77,7 +87,9 @@ extension GuestDriver {
         }
         try stopAnalytics()
         try closeBackgroundAlert()
-        try input(.type("clear; rm -f ~/.zsh_history\n"), .wait(ms: 500), .key("cmd+q"), .wait(ms: 1500))
+        // The history of a machine that somebody has worked in is theirs.
+        if isOurs { try input(.type("clear; rm -f ~/.zsh_history\n"), .wait(ms: 500)) }
+        try input(.key("cmd+q"), .wait(ms: 1500))
         // Closes the Finder window that was used to open Terminal.
         try input(.key("cmd+option+w"), .wait(ms: 800))
         try noWindows()
@@ -89,7 +101,17 @@ extension GuestDriver {
         try closeBackgroundAlert()
         try waitForRest()
         try noWindows()
+        // Right after a start the answer may be missing.
+        let has = try answer(within: 15) { try status().accessibility }
         try stop()
+        return has
+    }
+
+    /// What was told in this time; nil when nothing was.
+    func answer<T>(within seconds: Double, _ ask: () throws -> T?) throws -> T? {
+        let end = Date().addingTimeInterval(seconds)
+        repeat { if let a = try ask() { return a }; usleep(250_000) } while Date() < end
+        return nil
     }
 
     /// What the box on the screen "Analytics" of the first start should have done. Nobody sees there whether it did.
@@ -120,6 +142,7 @@ extension GuestDriver {
 
     /// Turns the Accessibility permission of ViyGuestTools.app on in System Settings. Ends shut down.
     func grantAccessibility(_ account: GuestAccount) throws {
+        self.account = account
         try start(waitForGuest: true); try waitDesktop()
         func check(_ expected: Bool) throws {
             _ = try until("accessibility \(expected)", 15) { try status().accessibility == expected ? true : nil }

@@ -70,7 +70,8 @@ is in it.
 ## Unknown is not "nothing"
 
 What could not be read is told as unknown, with the reason, and never as "no change". Permissions are the usual case: macOS shows
-their database only to programs with Full Disk Access, which the guest tools don't have.
+their database only to programs with Full Disk Access, which the guest tools have only after
+`viy grant <vm> full_disk_access guest-tools`.
 
 ## Restarts and copies
 

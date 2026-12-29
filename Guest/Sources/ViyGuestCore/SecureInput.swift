@@ -50,20 +50,25 @@ public enum FrontWindow {
 }
 
 /// Gives the same token while the focus stays, and another one as soon as anything about it changes.
+/// An application that names no element for a moment, as Safari does while a page changes, has not moved the focus yet: meanwhile the token
+/// is another one, and when the very same element is named again it is the old one. An element that lost the focus to another one gets a new token.
 public final class FocusMemory<Node: AXNode>: @unchecked Sendable {
     public struct Place: Equatable {
         var node: Node?, app: Int32?, secureOwner: Int32?, window: String?
         public init(node: Node?, app: Int32?, secureOwner: Int32?, window: String? = nil) { self.node = node; self.app = app; self.secureOwner = secureOwner; self.window = window }
     }
     private let lock = NSLock()
-    private var last: Place?
-    private var count = 0
+    private var last: Place?, away: Place?
+    private var count = 0, lastCount = 0
     private let run: String
     public init(run: String = String(UInt32.random(in: 0..<(36 * 36 * 36)), radix: 36)) { self.run = run }
 
     public func token(_ place: Place) -> String {
         lock.lock(); defer { lock.unlock() }
-        if place != last { last = place; count += 1 }
+        if place == last { away = nil; return "f\(run)-\(lastCount)" }
+        if let away, place == away { return "f\(run)-\(count)" }
+        count += 1
+        if place.node == nil, let last, last.node != nil, last.app == place.app, last.secureOwner == place.secureOwner { away = place } else { last = place; away = nil; lastCount = count }
         return "f\(run)-\(count)"
     }
 }
@@ -76,5 +81,17 @@ extension AXNode {
         let editable = text && f.enabled && (f.isSecure || (try? canSetValue()) == true)
         let name = f.name ?? (text ? (try? label()).flatMap { $0 } : nil)
         return .init(role: Self.plain(f.role), name: name.map { String($0.prefix(200)) }, editable: editable, secure: f.isSecure)
+    }
+    /// From where the page around this element comes. The innermost one counts: a frame gets what is typed into it, and the page around it does not.
+    /// Nil when there is none. Empty when it does not come from a server, when it can't be told, or when the way up is longer than any real one.
+    public func pageOrigin() throws -> String? {
+        var now = self
+        for _ in 0..<500 {
+            if let address = try now.pageAddress() { return WebOrigin.of(address) ?? "" }
+            // Only the application itself has nothing above it. Everywhere else a missing parent is one that can't be read.
+            guard let next = try now.related("AXParent") else { return try now.facts().role == "AXApplication" ? nil : "" }
+            now = next
+        }
+        return ""
     }
 }

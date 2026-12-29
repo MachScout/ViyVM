@@ -131,7 +131,7 @@ import ViyProtocol
         s.windows = (isOpen ? [window(SettingsRun.settings)] : []) + (step == .password && agentAsks || step == .password && foreign != nil ? [window("com.apple.LocalAuthentication.UIAgent")] : [])
         return s
     }
-    func texts(in region: Rect?) async throws -> [RecognizedText] { [RecognizedText(text: "About 12 minutes remaining", frame: Rect(x: 0, y: 0, width: 9, height: 9))] }
+    func texts(in region: Rect?, enough: @escaping @Sendable ([RecognizedText]) -> Bool) async throws -> [RecognizedText] { [RecognizedText(text: "About 12 minutes remaining", frame: Rect(x: 0, y: 0, width: 9, height: 9))] }
     let events = EventLog(run: "r"), networkCursor: String? = nil
     func network(_ c: WaitCondition, since: String) throws -> WaitFound? { nil }
     func glance() async -> (cells: [UInt8], columns: Int)? { nil }

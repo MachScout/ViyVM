@@ -22,11 +22,14 @@ public enum PermissionKind: String, Codable, Sendable, CaseIterable {
 
 public struct PermissionRequest: Codable, Equatable, Sendable {
     public var permission: PermissionKind
-    /// Bundle identifier of the application, or of a system extension.
+    /// Bundle identifier of the application, or of a system extension; or `guestTools`.
     public var app: String
     /// Take it away instead.
     public var revoke: Bool?
     public init(permission: PermissionKind, app: String, revoke: Bool? = nil) { self.permission = permission; self.app = app; self.revoke = revoke }
+
+    /// Short for the identifier of ViyGuestTools.app. Its `full_disk_access` also covers the commands of `viy exec` and copies.
+    public static let guestTools = "guest-tools"
 
     /// Seconds a client has to wait for the answer. System Settings alone once took 44 s to open, and the runner gives up before.
     public static let patience = 330.0
@@ -64,4 +67,6 @@ extension ViyError.Code {
     public static let permissionRunning = Self(rawValue: "permission_running")
     /// macOS has nothing to allow yet: the application has to ask first.
     public static let permissionNotAsked = Self(rawValue: "permission_not_asked")
+    /// macOS asks on the screen whether the guest tools may do this, and nobody has answered.
+    public static let consentNeeded = Self(rawValue: "consent_needed")
 }

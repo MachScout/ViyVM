@@ -9,7 +9,7 @@ public enum Runner {
     @MainActor public static func run(_ name: String, home: Home, options: StartOptions = .init()) throws -> Never {
         var bundle = try home.open(.vms, name)
         let lock: VMLock
-        do { lock = try home.lockForRunning(bundle) } catch let e as ViyError {
+        do { lock = try home.lockForRunning(bundle, fresh: options.fresh) } catch let e as ViyError {
             // The record belongs to whoever holds the lock.
             if e.code != .vmInUse { RunRecord(state: .failed, error: e).write(bundle.url) }
             throw e
@@ -18,6 +18,7 @@ public enum Runner {
         do {
             // Read again: before the lock it could be changed.
             bundle = try VMBundle(url: url); try bundle.settleDisk()
+            let changed = options.fresh && home.takeOwnIdentity(&bundle)
             let app = NSApplication.shared
             app.setActivationPolicy(.accessory)
             NSWindow.allowsAutomaticWindowTabbing = false
@@ -36,7 +37,8 @@ public enum Runner {
             }
             host.policy = policy
             policy.show = { [weak host] in host?.screenWindow.show(questions: $0) }
-            host.onState = { RunRecord(state: $0).write(url); policy.set(closed: ![.starting, .running, .guestReady].contains($0)) }
+            host.onState = { RunRecord(state: $0).write(url); policy.set(closed: ![.starting, .running, .guestReady, .paused].contains($0)) }
+            host.onRecovery = { RunRecord(state: .running, recoveryShown: true).write(url) }
             let server = try ClientServer(path: home.socketURL(name).path) { request, client in
                 let who = client.clientId ?? "client", began = Date(), request = PolicyDesk.honest(request, who), hits = HitLog.wants(request, client: who) ? HitLog() : nil
                 do {
@@ -70,6 +72,7 @@ public enum Runner {
             }
             TextRecognizer.shared.warmUp()
             log("viy \(viyVersion), VM \(name), \(host.width)×\(host.height)")
+            if changed { log("another copy of the same saved VM is running, so this one has a new network address") }
             Task {
                 do {
                     try await host.start(options)
@@ -99,20 +102,27 @@ enum Methods {
     @MainActor static func handle(_ request: Request, _ host: VMHost, client: String = "client") async throws -> Reply {
         try PermissionMethods.refuse(request.method); try UpdateMethods.refuse(request)
         let request = PolicyDesk.honest(request, client), person = request.params["person"]?.bool == true
-        func mayAct() throws { if !person, Control.acts(request) { try host.agentActs() } }
+        func mayAct() throws {
+            try Paused.refuse(request.method, host.state)
+            if !person, Control.acts(request) { try host.agentActs() }
+        }
         try mayAct()
-        guard let policy = host.policy, Asker.isJudged(client) else { return try await Control.$trusted.withValue(person) { try await answer(request, host, client) } }
-        let still = try await policy.pass(request, client: client, details: host.redactor.clean(request.params))
+        func answer(_ request: Request) async throws -> Reply {
+            do { return try await Self.answer(request, host, client) } catch let e as ViyError where e.code == .guestNotConnected && host.inRecovery { throw VMHost.recoveryRefusal }
+        }
+        guard let policy = host.policy, Asker.isJudged(client) else { return try await Control.$trusted.withValue(person) { try await answer(request) } }
+        let passed = try await policy.pass(request, client: client, details: host.redactor.clean(InputAction.told(request.params)), look: { try await CredentialMethods.look(request.params.decode(), host) }, clean: { host.redactor.clean($0) })
         // While a question was open a person may have taken control, or System Settings may be at work.
         try PermissionMethods.refuse(request.method); try UpdateMethods.refuse(request); try mayAct()
-        return try await PolicyDesk.$still.withValue(still) { try await Control.$trusted.withValue(false) { try await answer(request, host, client) } }
+        return try await PolicyDesk.$still.withValue(passed.still) { try await CredentialMethods.$allowed.withValue(passed.place) { try await Control.$trusted.withValue(false) { try await answer(request) } } }
     }
 
     @MainActor private static func answer(_ request: Request, _ host: VMHost, _ client: String) async throws -> Reply {
         switch request.method {
         case "vm.state":
             let all = request.params["all"]?.bool == true
-            let s = await host.status(brief: request.params["brief"]?.bool == true, all: all)
+            var s = await host.status(brief: request.params["brief"]?.bool == true, all: all, address: request.params["address"]?.bool == true)
+            if request.params["methods"]?.bool == true { s.methods = ExecRequest.methods.sorted() }
             return Reply(try JSONValue(encoding: all ? s : s.withoutCovered))
         case "vm.changes": return Reply(try JSONValue(encoding: await ChangeMethods.changes(request.params.decode(), client: client, host)))
         case "vm.record_start": return Reply(try JSONValue(encoding: await host.startRecording(request.params.decode())))
@@ -122,7 +132,7 @@ enum Methods {
             let r: ExecRequest = try request.params.decode()
             guard r.method == name else { throw ViyError(.badRequest, "This request belongs to \(r.method), not to \(name).") }
             let (method, params, timeout) = try CommandMethods.plan(r, host.guest.parts[.root]?.hello)
-            return Reply(try await host.guest.call(.root, method, params, timeout: timeout))
+            return Reply(try await CommandMethods.run(method, params, timeout, host))
         case "vm.wait_for":
             let r = try await Waiter(source: host).wait(request.params.decode())
             if let hits = HitLog.current { for f in r.found { if let e = f.element { await hits.ref(e.ref, host, f.condition + 1) } } }
@@ -157,6 +167,8 @@ enum Methods {
         case "debug.person": return Reply(try await PersonForTests.act(request.params, host))
         case "debug.window": return Reply(.object([:]), data: try await PersonForTests.picture(host))
         #endif
+        case "vm.pause": try await host.pause(); return Reply()
+        case "vm.resume": try await host.resume(); return Reply()
         case "vm.stop":
             let stop: Stop = try request.params.decode()
             if stop.save == true {

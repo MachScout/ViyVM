@@ -1,13 +1,17 @@
 # Security
 
 ViyVM is before version 1. No person has reviewed its security as a whole. Before the first release an AI model went through the code; its serious
-findings are fixed, except for what is named below. Many small ones are still open, and the audit was not complete. Use ViyVM on a Mac for
-tests, with accounts for tests.
+findings are fixed, except for what is named below. Many small ones are still open, and the audit was not complete.
+
+The application, `viy` and the MCP server run on your Mac, which may be a personal one. Set [rules](docs/guide/policy.md) before an agent is
+connected, and save only accounts that it may use. The guest tools are only for the inside of a VM and never for your Mac.
 
 What is known and not solved yet:
 
 - Without [rules](docs/guide/policy.md) the MCP server has no limits and asks for no confirmation. An agent that is connected can run commands
   as root in a VM, copy files between the VM and this Mac with your rights, and type any saved account into any VM.
+- Building an Xcode project with `vm_debug_run` runs what the project says on this Mac. The person is asked first, but nobody looks into the
+  project, and the answer "always" holds also after it has changed.
 - The rules keep an agent from doing something by mistake. They are no wall: agents and people are told apart by the name that a client gives
   itself, and an agent with a shell on this Mac can run `viy`, which has no rules.
 - The socket of a running VM is open to every program of the same user.

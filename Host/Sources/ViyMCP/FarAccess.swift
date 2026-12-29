@@ -43,8 +43,8 @@ struct FarAccess: Sendable {
         }
         try link(mac).run(["clone", source, name] + words + (state ? [] : ["--no-state"]) + ["--json"], limit: 600)
     }
-    func start(_ mac: Mac, _ name: String, wait: Bool, fresh: Bool, network: Bool) throws {
-        try link(mac).run(["start", name] + (wait ? ["--wait"] : []) + (fresh ? ["--fresh"] : []) + (network ? ["--net"] : []) + ["--json"], limit: 700)
+    func start(_ mac: Mac, _ name: String, wait: Bool, fresh: Bool, network: Bool, recovery: Bool) throws {
+        try link(mac).run(["start", name] + (wait ? ["--wait"] : []) + (fresh ? ["--fresh"] : []) + (network ? ["--net"] : []) + (recovery ? ["--recovery"] : []) + ["--json"], limit: 700)
     }
     func stop(_ mac: Mac, _ name: String, force: Bool, save: Bool) throws {
         try link(mac).run(save ? ["save", name, "--json"] : ["stop", name] + (force ? ["--force"] : []) + ["--json"], limit: 700)

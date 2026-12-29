@@ -17,6 +17,7 @@ struct InputPlan {
     var width: Int
     var height: Int
     var naturalScrolling: Bool
+    var keyboard = Keyboard.us
 
     static let maxActions = 200, maxText = 10_000, maxPaste = 200_000, maxWait = 10_000
 
@@ -33,8 +34,8 @@ struct InputPlan {
         case element(ElementTarget, ms: Int?, then: (_ x: Double, _ y: Double) -> InputAction)
     }
 
-    /// One part for each action.
-    func parts(_ actions: [InputAction]) throws -> [Part] {
+    /// One part for each action. `keysLater`: keys and texts are only checked for what does not depend on the layout, and have no steps of their own yet.
+    func parts(_ actions: [InputAction], keysLater: Bool = false) throws -> [Part] {
         guard actions.count <= Self.maxActions else { throw ViyError(.badRequest, "Too many actions: \(actions.count), at most \(Self.maxActions).") }
         var out: [Part] = [], previous: InputAction?
         for a in actions {
@@ -62,8 +63,8 @@ struct InputPlan {
             default:
                 // Save panels run in a process of their own: Select All may get there after the first letters typed behind it.
                 var pause: [InputStep] = []
-                if case .type = a, case .key(let k) = previous, k.lowercased().hasPrefix("cmd+") { pause = [.pause(ms: Self.afterShortcut)] }
-                out.append(.steps(pause + (try steps(a))))
+                if a.types, case .key(let k) = previous, k.lowercased().hasPrefix("cmd+") { pause = [.pause(ms: Self.afterShortcut)] }
+                if keysLater, a.pressesKeys { try checkForm(a); out.append(.steps(pause)) } else { out.append(.steps(pause + (try steps(a)))) }
             }
             previous = a
         }
@@ -76,6 +77,24 @@ struct InputPlan {
             guard case .steps(let s) = part else { throw ViyError(.internalError, "This action needs a look at the screen.") }
             return s
         }
+    }
+
+    private func checkForm(_ a: InputAction) throws {
+        if case .key(let keys) = a {
+            let (_, last) = try stroke(keys)
+            guard Keymap.named[last] != nil || last.count == 1 else { throw Self.unknownKey(last, keys) }
+        }
+        if case .type(let text) = a, text.count > Self.maxText { throw ViyError(.badRequest, "Text is longer than \(Self.maxText) characters.") }
+    }
+    private static func unknownKey(_ key: String, _ keys: String) -> ViyError { ViyError(.badRequest, "Unknown key \"\(key)\" in \"\(keys)\".", hint: "Example: cmd+shift+4, return, f5.") }
+
+    /// What is held, and the key itself.
+    private func stroke(_ keys: String) throws -> (held: [Keymap.Modifier], last: String) {
+        var parts = keys.lowercased().split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+        // "cmd++" means Command and the plus key.
+        if parts.count > 1, parts.suffix(2) == ["", ""] { parts.removeLast(2); parts.append("+") }
+        let last = parts.removeLast()
+        return (try parts.map(modifier), last)
     }
 
     private func check(ms: Int?, _ what: String) throws {
@@ -120,27 +139,27 @@ struct InputPlan {
             let by: (x: Int, y: Int) = switch direction { case .down: (0, 10); case .up: (0, -10); case .right: (10, 0); case .left: (-10, 0) }
             return wheel(x, y, Array(repeating: by, count: amount * 4))
         case .key(let keys):
-            var parts = keys.lowercased().split(separator: "+", omittingEmptySubsequences: false).map(String.init)
-            // "cmd++" means Command and the plus key.
-            if parts.count > 1, parts.suffix(2) == ["", ""] { parts.removeLast(2); parts.append("+") }
-            let last = parts.removeLast()
-            var held = try parts.map(modifier)
-            guard let key = Keymap.named[last].map({ Keymap.Key(code: $0, shift: false) }) ?? (last.count == 1 ? Keymap.characters[Character(last)] : nil) else {
-                throw ViyError(.badRequest, "Unknown key \"\(last)\" in \"\(keys)\".", hint: "Example: cmd+shift+4, return, f5.")
+            var (held, last) = try stroke(keys)
+            let command = [Keymap.modifiers["cmd"]!, Keymap.modifiers["ctrl"]!].contains { held.contains($0) }
+            guard let key = Keymap.named[last].map({ Keymap.Key(code: $0, shift: false) }) ?? (last.count == 1 ? keyboard.key(Character(last), withCommand: command) : nil) else {
+                if last.count == 1, keyboard.layout != nil {
+                    throw ViyError(.badRequest, "No key has \"\(last)\" on the keyboard layout \(keyboard.name), which is active in the VM.", hint: "Choose another layout there.")
+                }
+                throw Self.unknownKey(last, keys)
             }
-            if key.shift, !held.contains(Keymap.modifiers["shift"]!) { held.append(Keymap.modifiers["shift"]!) }
+            held += Self.modifiers(of: key).filter { !held.contains($0) }
             return press(key.code, held)
+        case .secret(let text, let field):
+            // Not which characters are missing, nor how many there are.
+            do { return try steps(.type(text)) } catch { throw ViyError(.unmappedCharacter, "The \(field) can't be typed on \(keyboard.words). Nothing was typed.") }
         case .type(let text):
             guard text.count <= Self.maxText else { throw ViyError(.badRequest, "Text is longer than \(Self.maxText) characters.") }
-            let unknown = Set(text.filter { Keymap.characters[$0] == nil })
+            let unknown = Set(text.filter { keyboard.keys(for: $0) == nil })
             guard unknown.isEmpty else {
-                throw ViyError(.unmappedCharacter, "Not on the US keyboard: \(unknown.sorted().map(String.init).joined(separator: " ")). Nothing was typed.",
+                throw ViyError(.unmappedCharacter, "Not on \(keyboard.words): \(unknown.sorted().map(String.init).joined(separator: " ")). Nothing was typed.",
                                hint: #"Paste it: {"action":"paste","text":"…"}"#)
             }
-            return text.flatMap { c in
-                let key = Keymap.characters[c]!
-                return press(key.code, key.shift ? [Keymap.modifiers["shift"]!] : [])
-            }
+            return text.flatMap { strokes($0)!.flatMap { $0 } }
         }
     }
 
@@ -158,9 +177,16 @@ struct InputPlan {
             + turns.flatMap { [.scroll(x: x, y: y, dx: Int32($0.x * sign), dy: Int32($0.y * sign)), .pause(ms: 16)] }
     }
 
+    /// Each key of a character by itself: an accent comes with a key of its own. Nil when the layout does not have it.
+    func strokes(_ c: Character) -> [[InputStep]]? { keyboard.keys(for: c)?.map { press($0.code, Self.modifiers(of: $0)) } }
+
     private func press(_ code: UInt16, _ held: [Keymap.Modifier]) -> [InputStep] {
         let (down, up, flags) = hold(held)
         return down + [.key(code: code, down: true, flags: flags), .pause(ms: 20), .key(code: code, down: false, flags: flags), .pause(ms: 20)] + up
+    }
+
+    private static func modifiers(of key: Keymap.Key) -> [Keymap.Modifier] {
+        (key.shift ? [Keymap.modifiers["shift"]!] : []) + (key.option ? [Keymap.modifiers["alt"]!] : [])
     }
 
     private func hold(_ held: [Keymap.Modifier]) -> (press: [InputStep], release: [InputStep], flags: UInt) {
@@ -182,3 +208,5 @@ struct InputPlan {
         }
     }
 }
+
+extension InputAction { var types: Bool { switch self { case .type, .secret: true; default: false } } }

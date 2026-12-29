@@ -163,6 +163,11 @@ import ViyProtocol
         await refresh()
     }
 
+    func pause(_ name: String, _ on: Bool) async {
+        _ = await run(on ? tr("Couldn't pause “%1”", name) : tr("“%1” did not go on", name)) { try $0.pause(name, on, person: true) }
+        await refresh()
+    }
+
     func save(_ name: String) async {
         if let i = list.firstIndex(where: { $0.name == name }) { list[i].state = .saving }
         _ = await run(tr("Couldn't save the state of “%1”", name)) { try $0.stop(name, save: true, person: true) }

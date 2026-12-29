@@ -42,6 +42,7 @@ struct Exec: ParsableCommand {
             if request.id == nil { return print(s.id) }
             FileHandle.standardOutput.write(Data(s.output.utf8)); FileHandle.standardError.write(Data(s.errors.utf8))
             tell(s.line)
+            if let q = s.asked { tell("macOS asks on the screen of the VM: \(q) The command waits for the answer.\n\(s.hint ?? "")") } else if let hint = s.hint { tell(hint) }
             if stop { return }
             if s.timedOut == true { throw ExitCode(124) }
             if s.status != 0 { throw ExitCode(s.status ?? 3) }
@@ -51,7 +52,10 @@ struct Exec: ParsableCommand {
         if common.json { Output.json(r) } else {
             FileHandle.standardOutput.write(Data(r.output.utf8)); FileHandle.standardError.write(Data(r.errors.utf8))
             if r.truncated { FileHandle.standardError.write(Data("viy: the output was longer than 1 MiB and was cut\n".utf8)) }
-            if r.timedOut { FileHandle.standardError.write(Data("viy: ended after \(Int(timeout)) s\n".utf8)) }
+            if let q = r.asked { tell("macOS asks on the screen of the VM: \(q) The command was ended.\n\(r.hint ?? "")") } else {
+                if r.timedOut { tell("ended after \(Int(timeout)) s") }
+                if let hint = r.hint { tell(hint) }
+            }
         }
         if r.timedOut { throw ExitCode(124) }
         if r.status != 0 { throw ExitCode(r.status) }

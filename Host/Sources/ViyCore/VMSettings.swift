@@ -18,8 +18,14 @@ public struct SharedFolder: Codable, Equatable, Hashable, Sendable {
     /// With a name that none of the others has.
     public init(_ url: URL, writable: Bool = false, besides others: [SharedFolder]) {
         // Where it really is: a link on the way could lead somewhere else tomorrow.
-        let base = url.lastPathComponent, real = URL(fileURLWithPath: Self.real(url.path) ?? url.path).standardizedFileURL.path, used = Set(others.map { $0.name.lowercased() })
+        // Of a folder that is not there the words stay as they are: taken as text, /tmp/none/../.. would become the whole disk. `path` of a URL
+        // that was made from a relative path does just that.
+        let given = url.baseURL.map { ($0.path as NSString).appendingPathComponent(url.relativePath) } ?? url.path
+        let base = url.lastPathComponent, real = Self.real(given).map { URL(fileURLWithPath: $0).standardizedFileURL.path } ?? given, used = Set(others.map { $0.name.lowercased() })
         self.init(name: ([base] + (2...99).map { "\(base) \($0)" }).first { !used.contains($0.lowercased()) } ?? base, path: real, writable: writable)
+    }
+    func checkName() throws {
+        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains(":"), !name.contains(where: \.isNewline), name.utf8.count <= 255 else { throw ViyError(.badRequest, "A shared folder can't be called \"\(name)\".") }
     }
     public var isThere: Bool { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: path, isDirectory: &d) && d.boolValue }
 
@@ -85,7 +91,7 @@ public struct VMSettings: Equatable, Sendable {
             guard Set(shares.map { $0.name.lowercased() }).count == shares.count else { throw ViyError(.badRequest, "Two shared folders have the same name.") }
             for s in shares where !old.shares.contains(s) {
                 guard s.isThere else { throw ViyError(.badRequest, "There is no folder \(s.path).") }
-                guard !s.name.isEmpty, !s.name.hasPrefix("."), !s.name.contains("/"), !s.name.contains(":") else { throw ViyError(.badRequest, "A shared folder can't be called \"\(s.name)\".") }
+                try s.checkName()
             }
         }
     }
@@ -120,12 +126,15 @@ extension Home {
     /// Also right before a start: the folders may have changed since they were shared. A VM that can write where VMs lie could share any
     /// folder of this Mac with itself, and change the rules for agents.
     public func check(shares: [SharedFolder], of name: String?, support: URL = defaultURL) throws {
-        func off(_ s: SharedFolder) -> String { "viy set \(name ?? "<vm>") --unshare \(ShellWord.told(s.name))" }
+        try check(shares, of: name, support) { "viy set \(name ?? "<vm>") --unshare \(ShellWord.told($0.name))" }
+    }
+
+    func check(_ shares: [SharedFolder], of name: String?, _ support: URL, off: (SharedFolder) -> String) throws {
         for s in shares {
             guard s.isThere else { throw ViyError(.badRequest, "The shared folder \(s.path) is not there\(name.map { ", so \"\($0)\" can't start" } ?? "").", hint: "Connect its disk, or take it off: \(off(s))") }
             guard !s.leadsElsewhere else { throw ViyError(.badRequest, "The shared folder \(s.path) leads somewhere else through a link.", hint: "Look what has put the link there. Take the folder off, then share the right one: \(off(s))") }
             guard s.writable else { continue }
-            let place = try HostPath(s.path), own = [url.appending(path: Self.policyName)] + Kind.allCases.map(folder) + [buildsFolder, url.appending(path: "run")] + folders + [support.appending(path: "settings.json"), ShareList.file(support)]
+            let place = try HostPath(s.path), own = [url.appending(path: Self.policyName)] + Kind.allCases.map(folder) + [buildsFolder, url.appending(path: "run")] + folders + [support.appending(path: "settings.json"), XcodeProject.folder(support), ShareList.file(support)]
             for o in own {
                 // A disk that is away holds nothing that could be changed now.
                 guard let p = try? HostPath(o.path), p.isInside(place) || place.isInside(p) else { continue }

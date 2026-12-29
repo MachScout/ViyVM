@@ -41,7 +41,7 @@ extension ElementTarget {
         func bare(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
         func exact(_ s: String) -> Bool { bare(s) == bare(name) }
         func whole(_ s: String) -> Bool { bare(s).compare(bare(name), options: .caseInsensitive) == .orderedSame }
-        func part(_ s: String) -> Bool { Self.has(s, name) }
+        func part(_ s: String) -> Bool { Self.has(s, name) && (!Self.saysNo(s) || Self.saysNo(name)) }
         func own(_ e: ElementInfo) -> String? { e.name }
         func beside(_ e: ElementInfo) -> String? { e.label.map { $0.hasSuffix(":") && !name.hasSuffix(":") ? String($0.dropLast()) : $0 } }
         func text(_ e: ElementInfo) -> String? { e.role == "StaticText" ? e.value?.string : nil }
@@ -77,6 +77,11 @@ extension ElementTarget {
         return found.filter { i in
             !found.contains { $0 != i && (tree.inside($0).contains(i) && canPress($0) || tree.inside(i).contains($0) && !canPress(i)) }
         }
+    }
+
+    /// "Allow" is a part of "Don’t Allow" and means the opposite. The question about a folder has the buttons "Don’t Allow" and "OK" on macOS 13.
+    private static func saysNo(_ s: String) -> Bool {
+        s.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^(don['’]t|do not)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     public static func has(_ text: String?, _ part: String) -> Bool { text?.range(of: part, options: [.caseInsensitive, .diacriticInsensitive]) != nil }

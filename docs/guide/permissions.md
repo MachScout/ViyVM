@@ -10,7 +10,14 @@ viy grant demo full_disk_access com.example.MyApp
 viy grant demo accessibility com.example.MyApp --revoke
 ```
 
-- `full_disk_access` and `accessibility`: the application has to be in `/Applications`.
+```bash
+viy grant demo full_disk_access guest-tools
+```
+
+- `full_disk_access` and `accessibility`: any application that macOS knows, also one of its own, such as `com.apple.Safari` or
+  `com.apple.Terminal`. One that is not in `/Applications` is known after it was opened once.
+- `full_disk_access` for `guest-tools`: the commands of `viy exec` and copies read and change everything, without questions of macOS. See
+  [Guest tools](guest-tools.md#files-that-macos-guards).
 - `system_extension`: after the application has asked for it. macOS 13 and 14 have no way to take it back.
 - `network_filter`: the answer to the question whether the application may filter the network; its extension has to run.
 

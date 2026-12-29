@@ -61,6 +61,7 @@ ViyTest and this command share.
 |---|---|
 | Journal | `ViyCore/Journal`; `ViyRunner/Journal` writes one for each run of a VM, `ViyMCP` one for each agent. `HitLog` keeps which element a click went to, and by what it can be found again |
 | Rules for agents | `ViyCore/Policy`. The runner holds them against each request (`Sorting.swift` has a line for every method), `ViyMCP/ToolPolicy.swift` for what happens without a runner. The rules lie in `policy.json` beside the VM; questions to the person in `run/questions` |
+| Builds from Xcode | `ViyCore/Debug`: `XcodeProject` calls `xcodebuild`, `DebugRun` copies, starts and waits with requests that the runner knew already, `CrashStack` reads the report. Nothing in the guest tools |
 | Tests from a journal | `ViyCore/MakeTest`: `TestMaker` makes steps, `SwiftTest` writes them down |
 | `viy test` | `ViyCore/TestRuns`: runs `swift test` or pytest, each behind `TestTool`, reads what they tell and writes the report. ViyTest tells it whose turn it is. `TestMac` is one of the Macs that take part; the hidden `viy test-machine clean` deletes the VMs when `viy test` was killed |
 | Time and tokens | `ViyCore/Usage`, from the journals and the transcripts of Claude Code |
@@ -80,12 +81,13 @@ The folder is `~/Library/Application Support/ViyVM`, or the one of `viy config h
 ```
 images/<name>/   config.json  disk.img  nvram.bin  viy.json, and manifest.json when it is in a registry
 vms/<name>/      the same, with lock, run.log and, when it is saved, the state; frozen/ holds what was kept when its picture stood still
-builds/<name>/   images in the making
+builds/<name>/   images and VMs in the making, with build.log
 ipsw/            macOS files from Apple
 run/<name>.sock  the socket of a running VM
 journal/         what was done in VMs, for 30 days
 recordings/      films, pictures and records of packets without a name of their own
 unpacked/        old versions of applications, unpacked for tests
+xcode/           builds of Xcode projects for `viy debug`; always in this folder, not in the one of `viy config home`
 far/             files on their way to a VM here from another Mac, and back
 frozen/          what was kept about pictures that stood still, of VMs that are gone
 policy.json      rules for new VMs; in vms/<name>/ those of a VM

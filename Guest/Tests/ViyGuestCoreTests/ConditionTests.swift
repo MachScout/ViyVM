@@ -15,7 +15,7 @@ private final class FakeMac: ConditionSystem {
     lazy var space = SpaceHolder(folder: folder)
 
     init() {
-        user.language = UserLanguage(languages: ["en-US"], locale: "en_US"); user.appearance = "light"; user.accent = .init(number: nil)
+        user.language = UserLanguage(languages: ["en-US"], locale: "en_US"); user.appearance = "light"; user.accent = .init(number: nil); user.corrections = [:]
         user.moreContrast = false; user.lessMotion = false; user.lessTransparency = false; user.textSize = TextSize.standard.category
     }
     deinit { try? FileManager.default.removeItem(atPath: folder) }
@@ -24,12 +24,13 @@ private final class FakeMac: ConditionSystem {
     func setUser(_ s: UserSettings) throws -> UserSettings {
         userCalls.append(s)
         var out = UserSettings()
-        out.late = ["language", "region", "accent"]
+        out.late = ["language", "region", "accent", "textCorrections"]
         for n in refuses { out.problems[n.rawValue] = "not here" }
         func may(_ n: ConditionName) -> Bool { !deaf.contains(n) && !refuses.contains(n) }
         if let l = s.language, may(.language) { user.language = l }
         if let a = s.appearance, may(.appearance) { user.appearance = a }
         if let a = s.accent, may(.accent) { user.accent = a }
+        if let c = s.corrections, may(.textCorrections) { user.corrections = c }
         #expect(s.moreContrast == nil && s.lessMotion == nil && s.lessTransparency == nil && s.textSize == nil, "macOS would not take these")
         return out
     }
@@ -130,6 +131,44 @@ private func now() -> Double { Date().timeIntervalSince1970 }
         #expect(runner(try desk.set(.init(moreContrast: true), now: now())).changed == [.moreContrast])
         #expect(runner(try desk.set(.init(reset: true), now: now())).changed.isEmpty)
         #expect(mac.user.lessTransparency == true && mac.user.moreContrast == false)
+    }
+
+    /// What was not set before is not set afterwards, and one that a person had switched off stays off.
+    @Test func correctionsOfTypedTextGoBackOneByOne() throws {
+        let capitals = "NSAutomaticCapitalizationEnabled"
+        for before: [String: JSONValue] in [[:], [capitals: .bool(false)], [capitals: .bool(true)], [capitals: .string("NO")]] {
+            mac.user.corrections = before
+            let word = [.bool(false), .string("NO")].contains(before[capitals]) ? "partly" : "on"
+            #expect(try desk.state(now: now()).textCorrections == word && desk.set(.init(textCorrections: true), now: now()).steps[0].outcome == (word == "on" ? .already : .set))
+            _ = try desk.set(.init(reset: true), now: now())
+            let r = try desk.set(.init(textCorrections: false), now: now())
+            #expect(outcomes(r) == ["textCorrections set"] && r.steps[0].effect == .newApps && r.state.textCorrections == "off" && r.state.changed == [.textCorrections])
+            #expect(mac.user.corrections == TextCorrections.all(false))
+            #expect(outcomes(try desk.set(.init(reset: true), now: now())) == ["textCorrections back"])
+            #expect(mac.user.corrections == before && desk.state(now: now()).changed.isEmpty)
+        }
+    }
+
+    /// Off and on again reads as `on`, like before the first change, and is not the same.
+    @Test func correctionsThatOnlyLookAsBeforeGoBackToo() throws {
+        for before: [String: JSONValue] in [[:], [TextCorrections.keys[1]: .int(0)]] {
+            mac.user.corrections = before
+            _ = try desk.set(.init(textCorrections: false), now: now())
+            #expect(try desk.set(.init(textCorrections: true), now: now()).state.changed == [.textCorrections])
+            // Another one of them by hand: still one that is off.
+            if !before.isEmpty { mac.user.corrections = [TextCorrections.keys[0]: .bool(false)] }
+            #expect(outcomes(try desk.set(.init(reset: true), now: now())) == ["textCorrections back"])
+            #expect(mac.user.corrections == before && desk.state(now: now()).changed.isEmpty)
+        }
+    }
+
+    @Test func correctionsKeepTheKindOfTheirValue() {
+        for v: CFPropertyList in ["NO" as CFString, false as CFBoolean, 0 as CFNumber, 1.5 as CFNumber] {
+            let read = TextCorrections.value(v)
+            #expect(read.flatMap(TextCorrections.written).map { CFEqual($0, v) && CFGetTypeID($0) == CFGetTypeID(v) } == true, "\(v)")
+        }
+        #expect(TextCorrections.value(["a"] as CFArray) == nil)
+        #expect(TextCorrections.word([TextCorrections.keys[0]: .string("NO")]) == "partly" && TextCorrections.word([TextCorrections.keys[0]: .string("YES")]) == "on")
     }
 
     /// Seen on 27.3.1: a VM whose conditions had been taken back with a restart came back in German.
@@ -271,10 +310,17 @@ private func now() -> Double { Date().timeIntervalSince1970 }
         for _ in 0..<19 { mac.offset -= 20; #expect(try desk.clockWasSet()) }
         mac.offset -= 20
         #expect(try !desk.clockWasSet() && abs(mac.offset - 30 * day + 20) < 1)
-        // And after a pause that was none.
-        for _ in 0..<2 { _ = try desk.putRight(now(), always: true) }
-        mac.offset -= 20
-        #expect(try !desk.clockWasSet())
+    }
+
+    /// The time service of 27.3.1 had not asked the network between two pauses.
+    @Test func pausesAddUp() throws {
+        let desk = desk
+        for p in [8.0, 22.0] { mac.offset = -p; _ = try desk.putRight(now(), always: true) }
+        for late in [30.0, 22, 22.8] { mac.offset = -late; #expect(try desk.clockWasSet() && abs(mac.offset) < 0.2, "\(late)") }
+        for late in [8.0, 14, 26, 60] { mac.offset = -late; #expect(try !desk.clockWasSet() && mac.offset == -late, "\(late)") }
+        // A pause that was too short to be seen does not make the service forget.
+        mac.offset = 0; _ = try desk.putRight(now(), always: true); mac.offset = -30
+        #expect(try desk.clockWasSet())
     }
 
     @Test func aClockThatNobodyHasSet() throws {

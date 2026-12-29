@@ -70,15 +70,32 @@ extension Accounts {
         #expect(board.string(forType: .string) == "mine")
     }
 
+    @Test func onlyWhatThePersonHasReadIsForced() async throws {
+        let viy = FakeViy(); var used = CredentialSummary(account: "github", fields: ["password"]); used.usedBy = ["VM a"]
+        let a = Accounts([used, CredentialSummary(account: "onedrive", fields: ["password"])]) { try viy.run($0, $1) }
+        await a.remove("onedrive")
+        #expect(viy.calls.withLock { $0.first } == ["credentials", "remove", "onedrive"], "viy looks itself who uses it")
+        let b = Accounts([used]) { try viy.run($0, $1) }; await b.remove("github")
+        #expect(viy.calls.withLock { $0 }.contains(["credentials", "remove", "github", "--force"]))
+    }
+
     @Test func draftsBecomeChanges() async throws {
         let viy = FakeViy(), a = Accounts.sample(viy); await a.refresh()
         var d = AccountDraft(a.list.first { $0.account == "onedrive" })
         #expect(!d.changed && d.edit == CredentialEdit() && d.fields.map(\.name) == ["login", "password", "totp"])
         d.fields[1].text = "new-one"; d.fields.removeAll { $0.name == "totp" }; d.name = "work"; d.allowVisible = true; d.allowUnchecked = true
+        d.sites = "login.example.com, *.example.org"; d.apps = "com.apple.Safari"; d.visibleFields = "code pin"; d.confirm = true
         #expect(d.problem(taken: ["github", "onedrive"]) == nil && d.problem(taken: ["work"]) != nil)
+        var wanted = Credential(fields: ["login": Secret("me@example.com"), "password": Secret("new-one")], allowVisible: true, allowUnchecked: true)
+        wanted.visibleFields = ["code", "pin"]; wanted.confirm = true; wanted.binding = try AccountBinding(apps: ["com.apple.Safari"], sites: ["https://*.example.org", "login.example.com"])
         let now = try #require(await a.save("onedrive", d.edit))
-        #expect(now.account == "work" && viy.store.read("work") == Credential(fields: ["login": Secret("me@example.com"), "password": Secret("new-one")], allowVisible: true, allowUnchecked: true) && viy.store.read("onedrive") == nil)
+        #expect(now.account == "work" && viy.store.read("work") == wanted && viy.store.read("onedrive") == nil)
         #expect(!viy.calls.withLock { $0 }.joined().contains { $0.contains("new-one") }, "values are never arguments")
+
+        var again = AccountDraft(now); #expect(!again.changed && again.sites == "https://*.example.org, https://login.example.com" && again.confirm)
+        again.sites = "ftp://a.example"; #expect(again.problem(taken: [])?.isEmpty == false)
+        again.sites = ""; again.apps = "Safari"; #expect(again.problem(taken: [])?.isEmpty == false)
+        again.apps = ""; #expect(again.problem(taken: []) == nil && again.edit.apps == [] && again.edit.sites == [] && again.edit.visibleFields == nil)
 
         var n = AccountDraft(nil); #expect(!n.changed && n.problem(taken: []) == "")
         n.name = "github"; n.fields[1].text = "x"; #expect(n.problem(taken: ["github"])?.isEmpty == false && n.edit.new)

@@ -27,10 +27,8 @@ extension Home {
 
     /// A VM into which macOS is being installed has its name from the beginning.
     private func isBeingMade(_ name: String) -> Bool {
-        struct Record: Decodable { struct Options: Decodable { struct Machine: Decodable {}; var machine: Machine? }; var options: Options }
         let all = (try? FileManager.default.contentsOfDirectory(atPath: buildsFolder.path)) ?? []
-        guard let same = all.first(where: { $0.lowercased() == name.lowercased() }), let data = try? Data(contentsOf: buildsFolder.appending(path: "\(same)/build.json")) else { return false }
-        return (try? JSONDecoder().decode(Record.self, from: data))?.options.machine != nil
+        return all.first { $0.lowercased() == name.lowercased() }.flatMap { Making.read(self, $0) }?.machine == true
     }
 
     /// One of `places`; the main one also by the path of the home.

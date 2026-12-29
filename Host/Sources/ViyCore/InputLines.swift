@@ -37,7 +37,7 @@ extension [InputAction] {
     public var patience: Double {
         reduce(60) { t, a in
             switch a {
-            case .type(let s): t + Double(s.count) / 5
+            case .type(let s), .secret(let s, _): t + Double(s.count) / 5
             case .paste: t + 20
             case .chooseFile(let path, let ms): t + Double(path.count) / 5 + Double(Swift.max(0, ms ?? 5000)) / 1000 + 60
             case .wait(let ms): t + Double(Swift.max(0, ms)) / 1000

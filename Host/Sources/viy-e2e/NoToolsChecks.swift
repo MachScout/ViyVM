@@ -26,7 +26,7 @@ import ViyProtocol
         _ = try vm.asRoot("""
             /usr/libexec/PlistBuddy -c 'Add :Label string test.viy.page' -c 'Add :RunAtLoad bool true' -c 'Add :ProgramArguments array' -c 'Add :ProgramArguments:0 string /usr/bin/open' \
               -c 'Add :ProgramArguments:1 string -a' -c 'Add :ProgramArguments:2 string Safari' -c 'Add :ProgramArguments:3 string /Users/Shared/viy-sign-in.html' \(agent) && chmod 644 \(agent) && \
-            rm -rf /Library/LaunchDaemons/com.machscout.viyvm.guest-daemon.plist /Library/LaunchAgents/com.machscout.viyvm.guest-tools.plist /Applications/ViyGuestTools.app /usr/local/libexec/viy-guest-daemon
+            rm -rf /Library/LaunchDaemons/com.machscout.viyvm.guest-daemon.plist /Library/LaunchAgents/com.machscout.viyvm.guest-tools.plist /Applications/ViyGuestTools.app /usr/local/libexec/viy-guest-daemon /usr/local/libexec/ViyGuestTools.app
             """)
         try vm.stop()
         var bundle = try home.open(.vms, vm.name)

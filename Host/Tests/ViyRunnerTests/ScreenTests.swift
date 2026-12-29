@@ -85,4 +85,29 @@ private func picture(_ w: Int, _ h: Int, gray: CGFloat = 0.5) -> CGImage {
         #expect(ShutDownDialog.button(in: [t("Restart", 610, 100), t("Shut Down", 610, 316), t("Cancel", 610, 418)]) == nil)
         #expect(ShutDownDialog.button(in: [t("Shut Down...", 640, 270), t("Restart", 400, 270), t("Cancel", 560, 270)]) == nil)
     }
+
+    @Test func answersTheQuestionOfSetupAssistant() {
+        let buttons = [t("Cancel", 545, 468), t("Shut Down", 663, 468)]
+        let question = [t("Do you want to shut down", 607, 385), t("your computer?", 607, 402), t("You haven't finished setting up macOS.", 607, 428)]
+        #expect(ShutDownDialog.button(in: question + buttons).map { [$0.x, $0.y] } == [693, 475])
+        #expect(ShutDownDialog.button(in: buttons) == nil)
+        // Its marker in viy.json has to stay then, but not after the usual question.
+        #expect(ShutDownDialog.find(in: question + buttons)?.unfinished == true)
+        #expect(ShutDownDialog.find(in: [t("Shut Down", 610, 316), t("Restart", 610, 350), t("Cancel", 610, 418)])?.unfinished == false)
+        #expect(ShutDownDialog.button(in: [t("Do you want to shut down", 607, 700)] + buttons) == nil)
+        let newer = [t("Shut down your Mac?", 530, 341), t("Continue Setup", 610, 486), t("Shut Down", 610, 520)]
+        #expect(ShutDownDialog.button(in: newer).map { [$0.x, $0.y] } == [640, 527])
+        #expect(ShutDownDialog.button(in: [t("Continue Setup", 300, 486), t("Shut Down", 610, 520)]) == nil)
+    }
+
+    @Test func recoveryHasAButtonAndAnItemOfTheAppleMenu() {
+        let first = [t("Macintosh HD", 460, 420), t("Options", 710, 420), t("Shut Down", 563, 741), t("Restart", 663, 741)]
+        #expect(ShutDownDialog.inRecovery(first).map { [$0.x, $0.y] } == [593, 748])
+        let menu = [t("Startup Disk…", 34, 40), t("Restart", 34, 72), t("Shut Down", 34, 96)]
+        #expect(ShutDownDialog.inRecovery(menu).map { [$0.x, $0.y] } == [64, 103])
+        let icons = [t("Startup Disk...", 19, 41), t("4 Restart", 21, 77), t("• Shut Down", 21, 101)]
+        #expect(ShutDownDialog.inRecovery(icons).map { [$0.x, $0.y] } == [51, 108])
+        #expect(ShutDownDialog.inRecovery([t("Restart", 21, 77), t("Never Shut Down", 21, 101)]) == nil)
+        #expect(ShutDownDialog.inRecovery([t("Shut Down", 563, 300), t("Restart", 100, 741)]) == nil)
+    }
 }

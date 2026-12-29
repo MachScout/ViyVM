@@ -19,10 +19,18 @@ public struct Judge: Sendable {
 
     /// With the place where a file really lies, whenever that mattered.
     public func judge(_ n: Need) throws -> (verdict: Verdict, place: HostPath?) {
+        if n.kind == .builds, let f = n.file {
+            let place = try HostPath(f.path)
+            return (settle(policy.decision(.builds), [Grant(.builds, place.path)]), place)
+        }
         if let f = n.file { return try judge(f) }
-        let names = n.accounts ?? []
-        let rule = n.kind == .accounts ? policy.decision(account: names) : policy.decision(n.kind)
-        return (settle(rule, n.kind == .accounts ? names.map { Grant(.accounts, $0) } : [Grant(n.kind)]), nil)
+        guard n.kind == .accounts else { return (settle(policy.decision(n.kind), [Grant(n.kind)]), nil) }
+        let names = n.accounts ?? [], rule = policy.decision(account: names)
+        switch n.place {
+        case .unknown: return (rule == .ask ? .ask(Grant(.accounts, names.first)) : settle(rule, []), nil)
+        case .at(let place): return (settle(rule, names.map { Grant(account: $0, at: place) }), nil)
+        case nil: return (settle(rule, names.map { Grant(.accounts, $0) }), nil)
+        }
     }
 
     private func judge(_ f: FileUse) throws -> (verdict: Verdict, place: HostPath?) {

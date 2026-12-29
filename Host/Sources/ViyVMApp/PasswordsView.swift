@@ -40,7 +40,8 @@ struct PasswordsView: View {
             Button(tr("Delete"), role: .destructive) { Task { await accounts.remove(a) } }
             Button(tr("Cancel"), role: .cancel) {}.keyboardShortcut(.defaultAction)
         } message: { a in
-            Text(Accounts.isMachine(a) ? tr("Machines with this user will no longer be able to type their password, also at login. This can't be undone.") : tr("Its passwords will be deleted from the Keychain. This can't be undone."))
+            let users = accounts.list.first { $0.account == a }?.usedBy
+            Text((users.map { tr("It is still used by: %1", AccountUse.words($0)) + "\n\n" } ?? "") + (Accounts.isMachine(a) ? tr("Machines with this user will no longer be able to type their password, also at login. This can't be undone.") : tr("Its passwords will be deleted from the Keychain. This can't be undone.")))
         }
         .alert(accounts.problem?.title ?? "", isPresented: Binding(get: { accounts.problem != nil && editing == nil }, set: { if !$0 { accounts.problem = nil } }), presenting: accounts.problem) { _ in Button(tr("OK")) {} } message: { Text($0.text) }
     }
@@ -87,7 +88,12 @@ struct AccountView: View {
                 HStack { Text(account.account).font(.title3).textSelection(.enabled); Spacer(); Button(tr("Edit…"), action: edit) }
             } footer: { Text(tr("Showing and copying asks for Touch ID or the password of this Mac. After a minute the values are hidden again, and the clipboard is cleared.")).foregroundStyle(.secondary) }
             Section {
-                LabeledContent(tr("Visible fields"), value: account.allowVisible == true ? tr("Allowed") : tr("Not allowed"))
+                LabeledContent(tr("Applications and sites"), value: account.places.isEmpty ? tr("All") : account.places.joined(separator: ", "))
+                LabeledContent(tr("Confirming each time"), value: account.confirm == true ? tr("On") : tr("Off"))
+                if let users = account.usedBy { LabeledContent(tr("Used by"), value: AccountUse.words(users)) }
+            }
+            Section {
+                LabeledContent(tr("Visible fields"), value: account.allowVisible == true ? tr("Allowed") : account.visibleFields.map { tr("Only for: %1", $0.joined(separator: ", ")) } ?? tr("Not allowed"))
             } footer: { Text(tr("Whether passwords of this account may be typed where they can be seen on the screen of the machine, for example in a terminal.")).foregroundStyle(.secondary) }
             Section {
                 LabeledContent(tr("Machines without guest tools"), value: account.allowUnchecked == true ? tr("Allowed") : tr("Not allowed"))
@@ -128,14 +134,20 @@ struct AccountDraft: Equatable {
     struct Field: Identifiable, Equatable { var name: String; var old: Bool; var text = ""; var id: String { name } }
     var name = ""
     var fields: [Field]
-    var allowVisible = false, allowUnchecked = false
+    var allowVisible = false, allowUnchecked = false, confirm = false
+    /// Lists as the person writes them, with commas.
+    var visibleFields = "", apps = "", sites = ""
     let account: CredentialSummary?
 
     init(_ a: CredentialSummary?) {
         account = a
-        name = a?.account ?? ""; allowVisible = a?.allowVisible ?? false; allowUnchecked = a?.allowUnchecked ?? false
+        name = a?.account ?? ""; allowVisible = a?.allowVisible ?? false; allowUnchecked = a?.allowUnchecked ?? false; confirm = a?.confirm ?? false
+        visibleFields = Self.text(a?.visibleFields); apps = Self.text(a?.apps); sites = Self.text(a?.sites)
         fields = a.map { $0.fields.sorted(by: Fields.before).map { Field(name: $0, old: true) } } ?? [Field(name: "login", old: false), Field(name: "password", old: false)]
     }
+
+    static func text(_ l: [String]?) -> String { (l ?? []).joined(separator: ", ") }
+    static func list(_ t: String) -> [String] { t.split { $0 == "," || $0.isWhitespace }.map(String.init) }
 
     var changed: Bool { self != AccountDraft(account) }
 
@@ -145,6 +157,9 @@ struct AccountDraft: Equatable {
         do { try Credential.check(account: name) } catch { return tr("Up to 100 characters, without line breaks and slashes.") }
         if name != account?.account, taken.contains(name) { return tr("This name is taken.") }
         if let key = fields.first(where: { $0.name == Credential.totp })?.text, !key.isEmpty, (try? TOTP(Secret(key))) == nil { return tr("The setup key is not right: use the otpauth:// address, or the letters and digits shown next to the QR code.") }
+        do { try Self.list(visibleFields).forEach(Credential.check(field:)) } catch { return tr("Names of fields have Latin letters, digits, dashes and underscores.") }
+        for a in Self.list(apps) where (try? AccountBinding.app(a)) == nil { return tr("“%1” is not the bundle identifier of an application. For example: com.apple.Terminal", a) }
+        for a in Self.list(sites) where (try? AccountBinding.site(a)) == nil { return tr("“%1” is not a web site. For example: login.example.com or *.example.com", a) }
         return fields.contains { $0.old || !$0.text.isEmpty } ? nil : ""
     }
 
@@ -156,6 +171,10 @@ struct AccountDraft: Equatable {
         if let account, account.account != name { e.rename = name }
         if allowVisible != (account?.allowVisible ?? false) { e.allowVisible = allowVisible }
         if allowUnchecked != (account?.allowUnchecked ?? false) { e.allowUnchecked = allowUnchecked }
+        if confirm != (account?.confirm ?? false) { e.confirm = confirm }
+        if visibleFields != Self.text(account?.visibleFields) { e.visibleFields = Self.list(visibleFields) }
+        if apps != Self.text(account?.apps) { e.apps = Self.list(apps) }
+        if sites != Self.text(account?.sites) { e.sites = Self.list(sites) }
         return e
     }
 }
@@ -195,6 +214,15 @@ struct AccountSheet: View {
                 .fixedSize()
             }
             Section {
+                TextField(tr("Applications"), text: $draft.apps, prompt: Text(verbatim: "com.example.App"))
+                TextField(tr("Web sites, in Safari"), text: $draft.sites, prompt: Text(verbatim: "login.example.com, *.example.org"))
+                Toggle(isOn: $draft.confirm) {
+                    Text(tr("Confirm each time"))
+                    Text(tr("Touch ID or the password of this Mac, whoever wants the account typed."))
+                }
+            } footer: { Text(tr("The account will be typed only in these applications and sites. If none are named, it may go anywhere.")).foregroundStyle(.secondary) }
+            Section {
+                TextField(tr("Fields that may be visible"), text: $draft.visibleFields, prompt: Text(verbatim: "code"))
                 Toggle(isOn: $draft.allowVisible) {
                     Text(tr("Allow in visible fields"))
                     Text(tr("The password may then be typed where it can be seen on the screen of the machine, so the agent can see it too."))

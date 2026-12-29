@@ -25,6 +25,8 @@ enum Focus {
         let window = trusted && node != nil ? nil : FrontWindow.of(listed.filter { $0.app.pid == app?.pid && $0.layer < 20 })
         let token = memory.token(.init(node: node, app: app?.pid, secureOwner: owner?.pid, window: window))
         var out = FocusInfo(accessibility: trusted, app: app, secureOwner: owner, field: field, token: token)
+        // Of the same element as the token. While that one has the focus, its page stays the same.
+        if r.page == true, let node { let told = try? asked { try node.pageOrigin() }; out.page = if let told { told } else { "" } }
         if let ref = r.ref {
             let wanted = try Elements.node(ref)
             out.onRef = node == wanted || node.map { same($0, wanted) } == true

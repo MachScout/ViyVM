@@ -144,16 +144,17 @@ private final class ScreenArea: NSView {
 
     func update() {
         guard let host else { return }
-        let phase = host.control.phase(), held = host.control.held
+        let phase = host.control.phase(), held = host.control.held, paused = host.state == .paused
         if held { hint?.cancel(); hint = nil }
-        if view.personMay != held { view.personMay = held }
+        // Keys and clicks for a paused VM would wait, and come all at once later.
+        if view.personMay != (held && !paused) { view.personMay = held && !paused }
         if !held { view.capturesSystemKeys = false }
         toggle.state = held ? .on : .off
-        toggle.isEnabled = host.state == .running || host.state == .guestReady
+        toggle.isEnabled = host.state == .running || host.state == .guestReady || paused && held
         showFilming(host.recorder?.url)
         // A strange network must not look like a fault of what is tested.
         window.subtitle = host.network?.rules.words.map { tr("Network: %1", $0) } ?? ""
-        strip.show(Strip.look(phase, hint: hint != nil, shortcuts: view.capturesSystemKeys))
+        strip.show(Strip.look(phase, hint: hint != nil, shortcuts: view.capturesSystemKeys, paused: paused))
     }
 
     @objc private func toggled() {
@@ -165,13 +166,13 @@ private final class ScreenArea: NSView {
 
     private func stripPressed() {
         guard let host else { return }
-        if case .returning = host.control.phase() { host.personActed(); update() } else { host.releaseControl("by the person") }
+        if case .returning = host.control.phase() { host.personActed(); update() } else if host.state == .paused { return hold() } else { host.releaseControl("by the person") }
         window.makeFirstResponder(view)
     }
 
     func showHint() {
         // Repeated clicks leave the hint alone.
-        guard hint == nil else { return }
+        guard hint == nil, host?.state != .paused else { return }
         hint = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
@@ -237,6 +238,7 @@ private final class ScreenArea: NSView {
             typing,
             item(tr("Event Log"), #selector(openLog), "list.bullet.rectangle", key: "l"),
             .separator(),
+            item(tr("Pause"), #selector(hold), "pause"),
             item(tr("Save State and Stop"), #selector(saveState), "pause.circle"),
             item(tr("Stop Machine…"), #selector(stop), "stop.circle"),
         ]
@@ -256,12 +258,13 @@ private final class ScreenArea: NSView {
     }
 
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
-        let held = host?.control.held == true, runs = host?.state == .running || host?.state == .guestReady
+        let held = host?.control.held == true, runs = host?.state == .running || host?.state == .guestReady, paused = host?.state == .paused
         switch i.action {
-        case #selector(systemKeys): i.state = view.capturesSystemKeys ? .on : .off; return held
-        case #selector(toggled): i.state = held ? .on : .off; return runs
-        case #selector(stop), #selector(saveState): return runs
-        case #selector(record): i.title = Self.recordTitle(host?.recorder != nil); return runs
+        case #selector(systemKeys): i.state = view.capturesSystemKeys ? .on : .off; return held && !paused
+        case #selector(toggled): i.state = held ? .on : .off; return runs || paused && held
+        case #selector(hold): i.title = paused ? tr("Continue") : tr("Pause"); return runs || paused
+        case #selector(stop), #selector(saveState): return runs || paused
+        case #selector(record): i.title = Self.recordTitle(host?.recorder != nil); return runs || host?.recorder != nil
         case #selector(actualSize): return !window.styleMask.contains(.fullScreen)
         default: return true
         }
@@ -346,7 +349,13 @@ private final class ScreenArea: NSView {
         }
     }
 
-    // MARK: Stopping
+    // MARK: Pausing and stopping
+
+    @objc private func hold() {
+        guard let host else { return }
+        let on = host.state != .paused
+        Task { do { try await Control.$trusted.withValue(true) { try await on ? host.pause() : host.resume() } } catch { tell(on ? tr("Couldn't pause") : tr("The machine did not go on"), error) } }
+    }
 
     @objc private func saveState() {
         guard let host else { return }

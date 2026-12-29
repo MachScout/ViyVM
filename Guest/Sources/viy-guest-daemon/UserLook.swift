@@ -33,6 +33,9 @@ enum UserLook {
         var s = UserSettings()
         s.language = UserLanguage(languages: value("AppleLanguages", any) as? [String] ?? [], locale: value("AppleLocale", any) as? String ?? "")
         s.accent = .init(number: (value("AppleAccentColor", any) as? NSNumber)?.intValue)
+        let there = TextCorrections.keys.compactMap { k in value(k, any).map { (k, TextCorrections.value($0)) } }
+        if let odd = there.first(where: { $0.1 == nil }) { s.problems[ConditionName.textCorrections.rawValue] = "\(odd.0) has a value that could not be put back, so nothing was changed" }
+        else { s.corrections = Dictionary(uniqueKeysWithValues: there.map { ($0.0, $0.1!) }) }
         if let dark = find(skyLight, "SLSGetAppearanceThemeLegacy", Get.self) {
             s.appearance = find(skyLight, "SLSGetAppearanceThemeSwitchesAutomatically", Get.self)?() == true ? "auto" : dark() ? "dark" : "light"
         } else { s.problems[ConditionName.appearance.rawValue] = silent }
@@ -68,6 +71,12 @@ enum UserLook {
             // Up to macOS 15 running applications listen to these; people report that macOS 26 does not send them any more.
             for n in ["AppleAquaColorVariantChanged", "AppleColorPreferencesChangedNotification"] { DistributedNotificationCenter.default().postNotificationName(.init(n), object: nil, userInfo: nil, deliverImmediately: true) }
             late(.accent)
+        }
+        if let wanted = c.corrections {
+            // One that was not there before goes away again.
+            if !TextCorrections.keys.map({ write($0, wanted[$0].flatMap(TextCorrections.written), any) }).allSatisfy({ $0 }) { failed(.textCorrections, "macOS did not write the setting") }
+            // TextEdit of 27.3.1 that was open already went on with what it had.
+            late(.textCorrections)
         }
         // What was posted leaves with the loop of the process.
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))

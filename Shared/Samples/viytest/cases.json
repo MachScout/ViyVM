@@ -237,6 +237,7 @@
   [{"freeSpace":2500}],
   [{"appearance":"dark"},{"accent":"graphite"},{"textSize":"huge"}],
   [{"moreContrast":true},{"lessMotion":false},{"lessTransparency":true}],
+  [{"textCorrections":false},{"accent":"blue"}],
   [{"language":"Ukrainian language"}],
   [{"region":"Ukraine"}],
   []
@@ -289,5 +290,10 @@
   {"kind":"added","area":"certificates","id":"Example CA ca76f031ecfc","facts":{"name":"Example CA","until":"2030"}},
   {"kind":"added","area":"users","id":"anna","facts":{"name":"anna"}},
   {"kind":"removed","area":"packages","id":"com.example.pkg","facts":{"version":"1.0"}}
+ ],
+ "results": [
+  {"status":0,"output":"a\n","errors":"","truncated":false,"timedOut":false},
+  {"status":143,"output":"","errors":"","truncated":false,"timedOut":true,"asked":"“ViyGuestTools” would like to access files in your Desktop folder.","hint":"Answer it."},
+  {"status":1,"output":"","errors":"Operation not permitted","truncated":false,"timedOut":false,"hint":"macOS may have refused this."}
  ]
 }

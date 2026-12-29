@@ -25,6 +25,8 @@ public struct VMCondition: Hashable, Sendable, CustomStringConvertible {
     public static func freeSpace(megabytes: Int) -> VMCondition { .init(change: .init(freeSpace: ByteSize(Int64(megabytes) * 1_000_000))) }
     public static func appearance(_ a: Appearance) -> VMCondition { .init(change: .init(appearance: a)) }
     public static func accent(_ c: AccentColor) -> VMCondition { .init(change: .init(accent: c)) }
+    /// Whether macOS corrects what is typed: capital letters, spelling, quotes. `false` keeps a text of `type` as it is, in applications that start from then on.
+    public static func textCorrections(_ on: Bool) -> VMCondition { .init(change: .init(textCorrections: on)) }
     public static func moreContrast(_ on: Bool = true) -> VMCondition { .init(change: .init(moreContrast: on)) }
     public static func lessMotion(_ on: Bool = true) -> VMCondition { .init(change: .init(lessMotion: on)) }
     public static func lessTransparency(_ on: Bool = true) -> VMCondition { .init(change: .init(lessTransparency: on)) }

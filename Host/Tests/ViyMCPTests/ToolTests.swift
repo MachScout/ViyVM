@@ -9,16 +9,21 @@ import ViyProtocol
 /// A VM that keeps events and remembers what it was asked.
 private final class FakeVM: VMAccess, @unchecked Sendable {
     let lock = NSLock()
-    var events: [EventType] = [], asked: [(method: String, params: JSONValue)] = [], answers: [String: JSONValue] = [:], run = "a", down = false, saved = false, closed: ViyError?
+    var events: [EventType] = [], asked: [(method: String, params: JSONValue)] = [], answers: [String: JSONValue] = [:], run = "a", down = false, saved = false, recovery = false, closed: ViyError?
     /// Happens while the action itself runs.
     var during: [EventType] = []
+    /// Happens while the person is asked about a build.
+    var building: (() throws -> Void)?
+    func allowBuilding(_ path: String, vm: String) throws -> @Sendable () throws -> Void { try building?(); down = moves == nil; return { [self] in if moves == true { throw ViyError(.notAllowed, "moved") } } }
+    /// Whether the project was put elsewhere: that happens while the VM is asked again.
+    var moves: Bool?
 
     func check() throws { if let closed { throw closed } }
-    func list() -> [VMSummary] { [VMSummary(name: "img", kind: "image", state: "-")] }
+    func list() -> [VMSummary] { [VMSummary(name: "img", kind: "image", state: "ready")] }
     func clone(_ source: String, to name: String, _ identity: IdentityChoice, state: Bool) throws {}
-    func start(_ name: String, wait: Bool, fresh: Bool, network: Bool) throws { run = "b"; events = [.guestConnected]; down = false }
+    func start(_ name: String, wait: Bool, fresh: Bool, network: Bool, recovery: Bool) throws { self.recovery = recovery; run = "b"; events = [.guestConnected]; down = false }
     func stop(_ name: String, force: Bool, save: Bool) throws { down = true; saved = save }
-    func delete(_ name: String) throws { throw ViyError(.vmInUse, "It is running.", hint: "Stop it.") }
+    func delete(_ name: String) throws -> String? { if name == "old" { return "The account stays." }; throw ViyError(.vmInUse, "It is running.", hint: "Stop it.") }
     func state(_ name: String) throws -> (state: VMState, error: ViyError?) { (down ? .stopped : .guestReady, nil) }
     func credentials() throws -> [CredentialSummary] { [.init(account: "mail", fields: ["login", "password"])] }
 
@@ -28,6 +33,7 @@ private final class FakeVM: VMAccess, @unchecked Sendable {
         if method == "vm.net_log", answers[method] == nil { throw ViyError(.networkControlOff, "off") }
         guard method == "vm.events" else {
             asked.append((method, params)); events += during; during = []
+            if method == "vm.state", moves != nil, asked.count > 1 { moves = true }
             return (answers[method] ?? .object([:]), method == "vm.screenshot" ? Data([1, 2, 3]) : nil)
         }
         let r: EventsRequest = try params.decode(), after = r.since.flatMap { Int($0.split(separator: "-")[1]) }
@@ -46,7 +52,7 @@ private func texts(_ r: CallTool.Result) -> [String] { r.content.compactMap { if
 
     @Test func allToolsAreDescribed() {
         // Those with a file of their own have tests of their own.
-        #expect(Set(ToolList.all.map(\.name)).subtracting(ToolList.files.flatMap { $0.all }.map(\.name)) == ["vm_list", "vm_clone", "vm_start", "vm_stop", "vm_delete", "vm_state", "vm_changes", "vm_record", "vm_screenshot", "vm_input", "vm_elements", "vm_element_action", "vm_events", "vm_wait_for", "vm_credentials", "vm_type_credential", "vm_exec", "vm_copy", "vm_network", "vm_network_log", "vm_network_capture"])
+        #expect(Set(ToolList.all.map(\.name)).subtracting(ToolList.files.flatMap { $0.all }.map(\.name)) == ["vm_list", "vm_clone", "vm_start", "vm_pause", "vm_stop", "vm_delete", "vm_state", "vm_changes", "vm_record", "vm_screenshot", "vm_input", "vm_elements", "vm_element_action", "vm_events", "vm_wait_for", "vm_credentials", "vm_type_credential", "vm_exec", "vm_copy", "vm_network", "vm_network_log", "vm_network_capture"])
         for t in ToolList.all {
             let schema = t.inputSchema.objectValue!, properties = schema["properties"]!.objectValue!
             #expect(t.description?.isEmpty == false && schema["type"] == "object")
@@ -64,6 +70,28 @@ private func texts(_ r: CallTool.Result) -> [String] { r.content.compactMap { if
         }
         // The VMs of another Mac are not in this folder.
         #expect(!texts(t.run("vm_exec", ["vm": "studio/v", "shell": "ls"]))[0].contains("folder_closed"))
+    }
+
+    @Test func onlyTheProjectThatWasAllowedIsBuilt() throws {
+        let p = FileManager.default.temporaryDirectory.appending(path: "viy-\(UUID().uuidString)"); defer { try? FileManager.default.removeItem(at: p) }
+        func make(_ n: String) throws { try FileManager.default.createDirectory(at: p.appending(path: n), withIntermediateDirectories: true) }
+        try make("My.xcodeproj")
+        var s = VMStatus(name: "v", state: .guestReady, display: Rect(x: 0, y: 0, width: 1, height: 1), screenSource: nil)
+        s.methods = ["vm.exec_secret"]; s.guest["root"] = GuestPart(Hello(role: .root, version: "1", os: "14.6", capabilities: [.background])); s.guest["session"] = GuestPart(Hello(role: .session, version: "1", os: "14.6"))
+        vm.answers["vm.state"] = try JSONValue(encoding: s)
+        // Looked for in the folder again, these would stand in the way. The VM is off by then, so nothing is built.
+        vm.building = { try make("A.xcworkspace"); try make("B.xcworkspace") }
+        let said = texts(tools().run("vm_debug_run", ["vm": "v", "project": .string(p.path), "scheme": "S"]))[0]
+        #expect(said.contains("vm_not_running") && !said.contains("several projects"), "\(said)")
+        // It is looked at again after everything that takes time, right before Xcode starts.
+        vm.down = false; vm.moves = false; vm.building = nil; vm.asked = []
+        let late = texts(tools().run("vm_debug_run", ["vm": "v", "project": .string(p.path + "/My.xcodeproj"), "scheme": "S"]))[0]
+        #expect(late.contains("moved"), "\(late)")
+    }
+
+    @Test func noAgentHidesACommand() {
+        #expect(tools().run("vm_exec", ["vm": "v", "shell": "ls", "background": true, "secret": true]).isError == true)
+        #expect(!vm.asked.contains { ExecRequest.methods.contains($0.method) })
     }
 
     /// Each argument of a schema has to be one that the request really has.
@@ -113,16 +141,33 @@ private func texts(_ r: CallTool.Result) -> [String] { r.content.compactMap { if
 
     @Test func stateIsToldInLines() throws {
         var s = VMStatus(name: "v", state: .guestReady, display: Rect(x: 0, y: 0, width: 1280, height: 800), screenSource: nil)
-        let app = AppInfo(pid: 1, name: "TextEdit"); s.activeApp = app; s.apps = [app]; s.accessibility = false; s.unavailable = ["title": "accessibility_not_granted"]
+        let app = AppInfo(pid: 1, name: "TextEdit"); s.activeApp = app; s.apps = [app]; s.accessibility = false; s.unavailable = ["title": "accessibility_not_granted"]; s.ip = "192.168.64.5"; s.ipSource = .guestTools
         s.windows = [WindowInfo(id: "w5", app: app, frame: Rect(x: 1, y: 2, width: 3, height: 4), layer: 0)]
         vm.answers["vm.state"] = try JSONValue(encoding: s)
         let text = texts(tools().run("vm_state", ["vm": "v"]))[0]
-        for part in ["guest_ready", "1280×800", "Accessibility: no", "active: TextEdit", "running: TextEdit", "w5  TextEdit  1,2 3×4"] { #expect(text.contains(part), "\(part)") }
+        for part in ["guest_ready", "1280×800", "Accessibility: no", "IP address: 192.168.64.5\n", "active: TextEdit", "running: TextEdit", "w5  TextEdit  1,2 3×4"] { #expect(text.contains(part), "\(part)") }
+        #expect(vm.asked.contains { $0.method == "vm.state" && $0.params["address"] == .bool(true) })
+        s.ipSource = .leases; #expect(s.lines.contains { $0.hasPrefix("IP address: 192.168.64.5, as given by its Mac") })
         // A picture of a window is cut to what is on the screen.
         #expect(try s.region(ofWindow: "w5") == Rect(x: 1, y: 2, width: 3, height: 4))
         s.windows![0].frame = Rect(x: -10, y: 700, width: 100, height: 200)
         #expect(try s.region(ofWindow: "w5") == Rect(x: 0, y: 700, width: 90, height: 100))
         #expect(throws: ViyError.self) { try s.region(ofWindow: "w6") }
+    }
+
+    @Test func stateSaysWhoIsLoggedInOnlyWhenItIsKnown() throws {
+        var s = VMStatus(name: "v", state: .running, display: Rect(x: 0, y: 0, width: 1280, height: 800), screenSource: nil)
+        s.unavailable = ["windows": "guest_not_connected"]
+        func state() throws -> String { vm.answers["vm.state"] = try JSONValue(encoding: s); return texts(tools().run("vm_state", ["vm": "v"]))[0] }
+        #expect(try state().contains("whether somebody is logged in is not known: no guest tools are connected"))
+        s.guest["root"] = GuestPart(Hello(role: .root, version: "0.1.0"))
+        #expect(try state().contains("is not known: the guest tools do not tell"))
+        s.loggedIn = false
+        #expect(try state().contains("nobody is logged in: macOS shows its login window") && state().contains("no windows: nobody is logged in"))
+        s.loggedIn = true
+        #expect(try state().contains("a user is logged in, but ViyGuestTools.app does not answer"))
+        s.guest["session"] = GuestPart(Hello(role: .session, version: "0.1.0")); s.unavailable = [:]
+        #expect(try !state().contains("logged in"))
     }
 
     @Test func newsIsToldOnceAndNothingIsLost() {
@@ -162,7 +207,13 @@ private func texts(_ r: CallTool.Result) -> [String] { r.content.compactMap { if
     @Test func aNewStartBeginsAnew() {
         let t = tools(); vm.events = Array(repeating: .windowMoved, count: 5)
         _ = t.run("vm_state", ["vm": "v"])
+        _ = t.run("vm_pause", ["vm": "v", "action": "pause"]); #expect(vm.asked.last?.method == "vm.pause")
+        #expect(texts(t.run("vm_pause", ["vm": "v", "action": "resume"]))[0] == "v goes on." && vm.asked.last?.method == "vm.resume")
+        #expect(t.run("vm_pause", ["vm": "v", "action": "stop"]).isError == true)
         #expect(texts(t.run("vm_stop", ["vm": "v"])) == ["Stopped v."])
+        #expect(texts(t.run("vm_start", ["vm": "v", "recovery": true]))[0].contains("no guest tools") && vm.recovery)
+        #expect(texts(t.run("vm_start", ["vm": "v"]))[0] == "Started v." && !vm.recovery)
+        _ = t.run("vm_stop", ["vm": "v"])
         let s = texts(t.run("vm_start", ["vm": "v"]))
         #expect(s[1].contains("guest.connected") && s[1].contains("cursor b-1"))
     }

@@ -133,7 +133,7 @@ public enum Transfer {
         if exists, header.kind == .file, old.st_mode & S_IFMT == S_IFDIR { throw ViyError(.badRequest, "\(target.path) is a folder.") }
 
         let temporary = parent.appendingPathComponent(".viy-\(UUID().uuidString)")
-        defer { try? files.removeItem(at: temporary) }
+        defer { remove(temporary) }
         var hash = SHA256(), bytes: Int64 = 0
         func pump(_ write: (Data) throws -> Void) throws {
             while true {
@@ -175,6 +175,9 @@ public enum Transfer {
             } catch { tar.stop(); throw error }
             try? tar.pipe.fileHandleForWriting.close()
             try tar.finish("write", target.path)
+            // ~/Documents and its like have a rule that nobody may delete them, and tar brings it along. The copy could not get its place then,
+            // nor could a person throw it away.
+            allowDeleting(temporary.path)
         }
         let end: End = try get(s)
         guard end.bytes == bytes, end.sha256 == hex(hash) else { throw ViyError(.internalError, "The copy differs from the original.", hint: "Try again.") }
@@ -189,7 +192,7 @@ public enum Transfer {
                 throw foreign ? ViyError(e.code, e.message, hint: "It belongs to another user. Remove it as root first.") : e
             }
             guard rename(temporary.path, target.path) == 0 else { let e = failed("write", target.path); rename(aside.path, target.path); throw e }
-            try? files.removeItem(at: aside)
+            remove(aside)
         } else {
             guard rename(temporary.path, target.path) == 0 else { throw failed("write", target.path) }
         }
@@ -203,6 +206,48 @@ public enum Transfer {
     private static func failed(_ what: String, _ path: String, _ error: (any Error)? = nil) -> ViyError {
         let why = error.map { ($0 as NSError).localizedDescription } ?? String(cString: strerror(errno))
         return ViyError(.badRequest, "Can't \(what) \(path): \(why)")
+    }
+
+    /// Takes "everyone deny delete", the protection of macOS, out of the access rules of one file or folder, never of what a link leads to.
+    /// Rules for others stay.
+    private static func allowDeleting(_ path: String) {
+        guard let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return }
+        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        var entry: acl_entry_t?, which = ACL_FIRST_ENTRY.rawValue, changed = false
+        while acl_get_entry(acl, which, &entry) == 0, let e = entry {
+            which = ACL_NEXT_ENTRY.rawValue
+            var tag = ACL_UNDEFINED_TAG, mask: acl_permset_mask_t = 0
+            guard acl_get_tag_type(e, &tag) == 0, tag == ACL_EXTENDED_DENY, isEveryone(e), acl_get_permset_mask_np(e, &mask) == 0 else { continue }
+            let rest = mask & ~acl_permset_mask_t(ACL_DELETE.rawValue)
+            if rest == mask { continue }
+            changed = true
+            // After an entry is gone the others may have moved.
+            if rest == 0 { acl_delete_entry(acl, e); which = ACL_FIRST_ENTRY.rawValue } else { acl_set_permset_mask_np(e, rest) }
+        }
+        if changed { acl_set_link_np(path, ACL_TYPE_EXTENDED, acl) }
+    }
+
+    private static func isEveryone(_ e: acl_entry_t) -> Bool {
+        guard let who = acl_get_qualifier(e) else { return false }
+        defer { acl_free(who) }
+        // The group "everyone", the same on every Mac.
+        return UUID(uuid: who.loadUnaligned(as: uuid_t.self)) == UUID(uuidString: "ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C")
+    }
+
+    /// Removes a folder of ours also when something in it may not be deleted.
+    private static func remove(_ url: URL) {
+        let files = FileManager.default
+        if (try? files.removeItem(at: url)) != nil { return }
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return }
+        allowDeleting(url.path)
+        // It does not go into links.
+        for case let item as URL in files.enumerator(at: url, includingPropertiesForKeys: nil) ?? .init() {
+            // A file with another name outside has the same rules there, and they are not ours to change.
+            guard lstat(item.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR || info.st_nlink == 1 else { continue }
+            allowDeleting(item.path)
+        }
+        try? files.removeItem(at: url)
     }
 
     private static func hex(_ h: SHA256) -> String { h.finalize().map { String(format: "%02x", $0) }.joined() }
@@ -269,16 +314,22 @@ public struct ExecRequest: Codable, Sendable {
     public var stop: Bool?
     /// As root instead of the user at the screen, and outside of their session.
     public var root: Bool?
-    public init(command: [String]? = nil, shell: String? = nil, timeout: Double? = nil, background: Bool? = nil, id: String? = nil, stop: Bool? = nil, root: Bool? = nil) {
-        self.root = root; self.command = command; self.shell = shell; self.timeout = timeout; self.background = background; self.id = id; self.stop = stop
+    /// From the runner to the guest: `exec.end_waiting` with this as the id ends the command when it waits for an answer of macOS.
+    public var key: String?
+    /// Arguments and variables in `command` may hold secrets: journals and questions get `told` instead. Only in the background.
+    public var secret: Bool?
+    /// Seconds that a command in the background may be given.
+    public static let longest = 86_400.0
+    public init(command: [String]? = nil, shell: String? = nil, timeout: Double? = nil, background: Bool? = nil, id: String? = nil, stop: Bool? = nil, root: Bool? = nil, secret: Bool? = nil) {
+        self.secret = secret; self.root = root; self.command = command; self.shell = shell; self.timeout = timeout; self.background = background; self.id = id; self.stop = stop
     }
     /// Only looks at a command, so nothing changes in the VM.
     public var looks: Bool { id != nil && stop != true }
 
     /// The runner's method for it. The runner of a VM outlives an update of viy, and one that knows only `vm.exec` would leave out
     /// what is new without a word: a command for root would run as the user. A method that it does not know is an error.
-    public var method: String { id != nil ? "vm.exec_look" : background == true ? "vm.exec_start" : root == true ? "vm.exec_root" : "vm.exec" }
-    public static let methods: Set = ["vm.exec", "vm.exec_look", "vm.exec_start", "vm.exec_root"]
+    public var method: String { id != nil ? "vm.exec_look" : background == true ? (secret == true ? "vm.exec_secret" : "vm.exec_start") : root == true ? "vm.exec_root" : "vm.exec" }
+    public static let methods: Set = ["vm.exec", "vm.exec_look", "vm.exec_start", "vm.exec_secret", "vm.exec_root"]
 }
 
 /// A command in the background, running or ended.
@@ -296,6 +347,8 @@ public struct CommandState: Codable, Equatable, Sendable {
     public var timedOut, stopped: Bool?
     /// Whether the text that was asked for has come.
     public var found: Bool?
+    /// As in `ExecResult`, but it still runs and waits.
+    public var asked, hint: String?
     public init(id: String, running: Bool, seconds: Double, status: Int32? = nil, output: String = "", errors: String = "", truncated: Bool = false, timedOut: Bool? = nil, stopped: Bool? = nil, found: Bool? = nil) {
         self.id = id; self.running = running; self.seconds = seconds; self.status = status; self.output = output; self.errors = errors
         self.truncated = truncated; self.timedOut = timedOut; self.stopped = stopped; self.found = found
@@ -323,6 +376,11 @@ public struct ExecResult: Codable, Equatable, Sendable {
     /// Longer output than what is here was cut.
     public var truncated: Bool
     public var timedOut: Bool
+    /// The question of macOS that the command waited for: whether the guest tools may do what it wants. Then it was ended before its time.
+    public var asked: String?
+    /// What to do then, or when macOS seems to have refused something to the command without a question. After a time limit also the question that is on
+    /// the screen, when nothing shows that this command waited for it.
+    public var hint: String?
     public init(status: Int32, output: String, errors: String, truncated: Bool = false, timedOut: Bool = false) {
         self.status = status; self.output = output; self.errors = errors; self.truncated = truncated; self.timedOut = timedOut
     }

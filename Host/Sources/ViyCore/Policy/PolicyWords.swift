@@ -11,11 +11,12 @@ extension PolicyKind {
         case .commands: "commands as the user of the VM"
         case .root: "commands as root"
         case .files: "files of this Mac: copies to and from the VM, films, pictures"
+        case .builds: "building Xcode projects, which runs their scripts on this Mac"
         case .accounts: "typing accounts of ViyVM"
         case .network: "slowing, blocking and recording the network"
         case .permissions: "giving applications in the VM permissions of macOS"
         case .system: "updates, settings and guest tools of the VM"
-        case .power: "starting, stopping, saving"
+        case .power: "starting, pausing, stopping, saving"
         case .delete: "deleting the VM or its saved state"
         case .make: "making new VMs"
         }
@@ -27,11 +28,12 @@ extension PolicyKind {
         case .commands: "run commands"
         case .root: "run commands as root"
         case .files: "use this file of the Mac"
+        case .builds: "build projects on this Mac"
         case .accounts: "type this account"
         case .network: "control the network"
         case .permissions: "give applications permissions"
         case .system: "change the system of the VM"
-        case .power: "start, stop or save the VM"
+        case .power: "start, pause, stop or save the VM"
         case .delete: "delete the VM or its saved state"
         case .make: "make new VMs"
         }
@@ -100,6 +102,7 @@ extension PolicyKind {
         case .commands: tr("Commands")
         case .root: tr("Commands as root")
         case .files: tr("Files of this Mac")
+        case .builds: tr("Building on this Mac")
         case .accounts: tr("Accounts")
         case .network: tr("Network control")
         case .permissions: tr("Permissions")
@@ -116,11 +119,12 @@ extension PolicyKind {
         case .commands: tr("As the user of the machine.")
         case .root: tr("Never more freely than commands as the user.")
         case .files: tr("Copying to and from the machine, films, pictures.")
+        case .builds: tr("Building an Xcode project runs its scripts on this Mac, with your rights.")
         case .accounts: tr("Typing logins and passwords that are saved in ViyVM.")
         case .network: tr("Slowing down, blocking and recording the network of the machine.")
         case .permissions: tr("Accessibility, Full Disk Access and others for applications in the machine.")
         case .system: tr("Updates, settings, guest tools of the machine, and whatever has no rule of its own.")
-        case .power: tr("Also saving the state.")
+        case .power: tr("Also pausing it and saving the state.")
         case .delete: tr("The machine or its saved state.")
         case .make: tr("Copies of images and of other machines.")
         }
@@ -163,11 +167,12 @@ extension Question {
         case .root: tr("%1 wants to run a command as root in “%2”", who, m)
         case .files where writes == true: replaces == true ? tr("%1 wants to write to this Mac from “%2”, and may replace what is there", who, m) : tr("%1 wants to write to this Mac from “%2”", who, m)
         case .files: tr("%1 wants to take a file of this Mac into “%2”", who, m)
+        case .builds: tr("%1 wants to build a project on this Mac for “%2”", who, m)
         case .accounts: tr("%1 wants to type an account in “%2”", who, m)
         case .network: tr("%1 wants to control the network of “%2”", who, m)
         case .permissions: tr("%1 wants to give an application in “%2” a permission", who, m)
         case .system: tr("%1 wants to change the system of “%2”", who, m)
-        case .power: tr("%1 wants to start, stop or save “%2”", who, m)
+        case .power: tr("%1 wants to start, pause, stop or save “%2”", who, m)
         case .delete: tr("%1 wants to delete the machine “%2” or its saved state", who, m)
         case .make: tr("%1 wants to create a machine", who)
         }
@@ -179,7 +184,8 @@ extension Question {
         case .input: tr("For longer than once this allows every click and every text, not only these.")
         case .commands, .root: tr("For longer than once this allows every such command, not only this one.")
         case .files: tr("For longer than once this allows only the same file or folder.")
-        case .accounts: tr("For longer than once this allows typing this account into any field that takes it.")
+        case .builds: tr("For longer than once this allows building this project, whatever is in it by then.")
+        case .accounts: tr("For longer than once this allows typing this account only in the same application and, in a browser, on the same site.")
         default: tr("For longer than once this allows everything of this kind.")
         }
     }

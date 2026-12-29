@@ -6,7 +6,8 @@ import ViyProtocol
 @MainActor protocol WaitSource {
     func status(brief: Bool) async -> VMStatus
     func elements(_ r: ElementsRequest) async throws -> ElementList
-    func texts(in region: Rect?) async throws -> [RecognizedText]
+    /// Also small ones on a large screen. May end as soon as what was found is `enough`.
+    func texts(in region: Rect?, enough: @escaping @Sendable ([RecognizedText]) -> Bool) async throws -> [RecognizedText]
     var events: EventLog { get }
     /// Nil without network control.
     var networkCursor: String? { get }
@@ -14,9 +15,13 @@ import ViyProtocol
     /// A small picture of the screen for `Stillness`, and how many cells are in a row; nil when there is none now.
     func glance() async -> (cells: [UInt8], columns: Int)?
     func act(_ r: ElementActionRequest) async throws
+    /// Which keys give which characters there now.
+    func keyboard() async -> Keyboard
     /// An element as clients may see it.
     func shown(_ e: ElementInfo) -> ElementInfo
     func command(_ r: CommandRequest) async throws -> CommandState
+    /// Throws when nothing can come any more, because the VM is paused.
+    func canCome() throws
     /// Throws when the guest tools are too old for it.
     func canPaste() throws
     /// Puts a text on the guest's pasteboard until `takeBack`.
@@ -25,6 +30,12 @@ import ViyProtocol
     /// Where a path in the VM leads. It does not have to be there.
     func resolve(_ path: String) async throws -> PanelPlace
 }
+
+extension WaitSource {
+    func texts(in region: Rect?) async throws -> [RecognizedText] { try await texts(in: region) { _ in false } }
+}
+
+extension WaitSource { func canCome() throws {} }
 
 /// Checks at once, then after every event and every half second. Running out of time is an answer, not an error.
 @MainActor struct Waiter {
@@ -46,6 +57,8 @@ import ViyProtocol
         var happened: [Int: WaitFound] = [:]
         let began = ContinuousClock.now
         func passed() -> Double { let d = ContinuousClock.now - began; return ((Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18) * 100).rounded() / 100 }
+        // Parts of the screen whose texts were read once, and why others were not.
+        var read: Set<Rect?> = [], unread: [Rect?: ViyError] = [:]
         var stillness: Stillness?
         func glance() async {
             guard r.conditions.contains(where: { $0.kind == .still }), let g = await source.glance() else { return }
@@ -54,6 +67,7 @@ import ViyProtocol
         }
 
         while true {
+            try source.canCome()
             let seen = source.events.cursor, looked = passed()
             await glance()
             var remaining = 1
@@ -69,8 +83,8 @@ import ViyProtocol
             for (i, c) in commands where happened[i] == nil {
                 do { happened[i] = try await Self.command(c, source).map { WaitFound(condition: i, command: $0) } } catch let e as ViyError where e.code == .commandEnded { failed = failed ?? e } catch let e as ViyError where e.code == .timeout {}
             }
-            var now = Now(source: source, conditions: r.conditions)
-            var found: [WaitFound] = []
+            var now = Now(source: source, conditions: r.conditions, any: r.mode == .any)
+            var found: [WaitFound] = [], missing: WaitCondition?
             for (i, c) in r.conditions.enumerated() {
                 if c.kind == .connection || c.kind == .lookup {
                     guard let net else { throw NetworkControl.off }
@@ -83,11 +97,14 @@ import ViyProtocol
                 }
                 if let f { found.append(f) }
                 // One missing is enough to go on waiting; reading the screen for the others would be wasted.
-                else if r.mode != .any { break }
+                else if r.mode != .any { missing = c; break }
                 if r.mode == .any, !found.isEmpty { break }
             }
+            read.formUnion(now.read); unread.merge(now.unread) { $1 }
             if r.mode == .any ? !found.isEmpty : found.count == r.conditions.count { return WaitResult(satisfied: true, seconds: passed(), found: found) }
             if let failed { throw failed }
+            // "Not there" would be a guess about a text whose place could never be read.
+            if passed() >= timeout, let c = (r.mode == .any ? r.conditions : [missing].compactMap { $0 }).first(where: { $0.kind == .text && !read.contains($0.region) && unread[$0.region] != nil }) { throw unread[c.region]! }
             if passed() >= timeout { return WaitResult(satisfied: false, seconds: passed(), found: found, state: await source.status(brief: false)) }
             // A look that takes long is not repeated all the time.
             let next = min(passed() + max(interval, min(0.5, passed() - looked)), timeout), was = stillness?.isStill
@@ -149,8 +166,10 @@ import ViyProtocol
         private var status: VMStatus?
         private var lists: [String: ElementList?] = [:]
         private var texts: [Rect?: [RecognizedText]] = [:]
-        private let r: [WaitCondition]
-        init(source: any WaitSource, conditions: [WaitCondition]) { self.source = source; r = conditions }
+        /// Where texts were read in this look, and why they were not elsewhere.
+        private(set) var read: Set<Rect?> = [], unread: [Rect?: ViyError] = [:]
+        private let r: [WaitCondition], any: Bool
+        init(source: any WaitSource, conditions: [WaitCondition], any: Bool) { self.source = source; r = conditions; self.any = any }
 
         /// Nil when the condition does not hold, or when that can't be told now.
         mutating func look(_ c: WaitCondition, _ i: Int) async throws -> WaitFound? {
@@ -158,8 +177,18 @@ import ViyProtocol
             switch c.kind {
             case .event, .connection, .lookup, .still, .command: return nil
             case .text:
-                if texts[c.region] == nil { texts[c.region] = try? await source.texts(in: c.region) }
+                // Every text that is waited for in this place, for it is read once. That something is gone only all of it can tell.
+                let here = r.filter { $0.kind == .text && $0.region == c.region }, words = here.filter { $0.gone != true }.compactMap(\.text), whole = words.count < here.count, any = any
+                let enough = { @Sendable (found: [RecognizedText]) in
+                    func there(_ w: String) -> Bool { found.contains { Waiter.has($0.text, w) } }
+                    return any ? words.contains(where: there) : !whole && words.allSatisfy(there)
+                }
+                if texts[c.region] == nil {
+                    do { texts[c.region] = try await source.texts(in: c.region, enough: enough); read.insert(c.region) } catch let e as ViyError { unread[c.region] = e }
+                }
                 guard let all = texts[c.region] else { return nil }
+                // Reading may have ended there, and the wait ends with the one that was found.
+                if gone, any, enough(all) { return nil }
                 let t = all.first { Waiter.has($0.text, c.text!) }
                 return gone ? (t == nil ? WaitFound(condition: i) : nil) : t.map { WaitFound(condition: i, text: $0.text, frame: $0.frame) }
             case .window:
@@ -206,6 +235,7 @@ import ViyProtocol
 }
 
 extension VMHost: WaitSource {
+    func canCome() throws { try Paused.refuse("vm.wait_for", state) }
     var networkCursor: String? { network?.cursor }
     func network(_ c: WaitCondition, since: String) throws -> WaitFound? { try network?.find(c, since: since) }
 
@@ -246,11 +276,11 @@ extension VMHost: WaitSource {
         return list.labelled()
     }
 
-    func texts(in region: Rect?) async throws -> [RecognizedText] {
+    func texts(in region: Rect?, enough: @escaping @Sendable ([RecognizedText]) -> Bool) async throws -> [RecognizedText] {
         let part = try ScreenshotLayout(.init(region: region), screenWidth: width, screenHeight: height).region
         let frame = try await fullFrame()
         guard let image = frame.cropping(to: part) else { return [] }
-        return try await offMain { try TextRecognizer.shared.read(image) }.map { t in
+        return try await offMain { try TextRecognizer.shared.readClosely(image, enough: enough) }.map { t in
             var t = t; t.frame.x += part.minX; t.frame.y += part.minY; return t
         }
     }

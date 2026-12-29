@@ -61,7 +61,7 @@ import ViyTest
         try await vm.network.allow("a.example.com", "b.example.com")
         try await vm.conditions.set(.region("PL", everywhere: true))
         try await vm.conditions.reset()
-        try await vm.conditions.set(.appearance(.dark), .accent(.pink), .moreContrast(), .lessMotion(false), .lessTransparency(), .textSize(.huge))
+        try await vm.conditions.set(.appearance(.dark), .accent(.pink), .textCorrections(false), .moreContrast(), .lessMotion(false), .lessTransparency(), .textSize(.huge))
 
         try await inboxWindow.expect(.exists)
         try await inboxWindow.checkBox(id: "on").expect(.value(1))

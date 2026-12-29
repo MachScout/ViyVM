@@ -11,6 +11,7 @@ import ViyProtocol
         #expect(try change("--language", "uk", "--region", "UA", "--time-zone", "Europe/Kyiv", "--restart") == ConditionChange(language: "uk", region: "UA", timeZone: "Europe/Kyiv", restart: true))
         #expect(try change("--free-space", "1.5GB", "--appearance", "dark", "--accent", "pink", "--text-size", "large") == ConditionChange(freeSpace: ByteSize(1_500_000_000), appearance: .dark, accent: .pink, textSize: .large))
         #expect(try change("--more-contrast", "--no-less-motion", "--reset") == ConditionChange(reset: true, moreContrast: true, lessMotion: false))
+        #expect(try change("--no-text-corrections") == ConditionChange(textCorrections: false))
         #expect(Viy.helpMessage().contains("conditions "))
     }
 

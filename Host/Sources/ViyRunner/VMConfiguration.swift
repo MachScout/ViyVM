@@ -4,7 +4,7 @@ import ViyProtocol
 
 extension VMBundle {
     /// The Virtualization configuration of this VM.
-    public func configuration(readOnlyDisks: [URL] = [], network relay: VZNetworkDeviceAttachment? = nil) throws -> VZVirtualMachineConfiguration {
+    public func configuration(readOnlyDisks: [URL] = [], network relay: VZNetworkDeviceAttachment? = nil, shares forRun: [SharedFolder] = []) throws -> VZVirtualMachineConfiguration {
         func bad(_ what: String) -> ViyError { ViyError(.badVM, "\"\(name)\": \(what).") }
         guard let model = VZMacHardwareModel(dataRepresentation: config.hardwareModel) else { throw bad("the hardware model is not valid") }
         guard model.isSupported else { throw bad("this Mac does not support its hardware model") }
@@ -54,10 +54,12 @@ extension VMBundle {
             let sound = VZVirtioSoundDeviceConfiguration(), out = VZVirtioSoundDeviceOutputStreamConfiguration()
             out.sink = VZHostAudioOutputStreamSink(); sound.streams = [out]; c.audioDevices = [sound]
         }
-        if let shares = extras.shares, !shares.isEmpty {
+        let kept = extras.shares ?? [], shares = kept + forRun
+        if !shares.isEmpty {
             let home = Home.current()
             try home.checkAllowed(self)
-            try home.check(shares: shares, of: name)
+            try home.check(shares: kept, of: name)
+            try home.check(forRun: forRun, besides: kept)
             let device = VZVirtioFileSystemDeviceConfiguration(tag: VZVirtioFileSystemDeviceConfiguration.macOSGuestAutomountTag)
             device.share = VZMultipleDirectoryShare(directories: Dictionary(shares.map { ($0.name, VZSharedDirectory(url: URL(filePath: $0.path), readOnly: !$0.writable)) }) { a, _ in a })
             c.directorySharingDevices = [device]

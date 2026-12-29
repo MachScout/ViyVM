@@ -54,7 +54,7 @@ def told(e: ViyError) -> str:
     if e.code == "network_control_off":
         return "The VM was started without network control. Add network=True to viytest.vm(…)."
     if e.code == "unmapped_character":
-        return f"{e.message} type enters only what the US keyboard has; for the rest there are paste and set."
+        return f"{e.message} type enters only what the keyboard layout has; for the rest there are paste and set."
     return str(e)
 
 

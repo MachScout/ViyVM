@@ -8,8 +8,16 @@ public struct Credential: Sendable, Equatable {
     public var allowVisible: Bool
     /// A person allowed typing secrets of this account into a VM without guest tools, where nobody can tell which field has the focus.
     public var allowUnchecked: Bool
+    /// The same as `allowVisible` for some fields alone, such as a code that sites ask for in an ordinary field.
+    public var visibleFields: Set<String> = []
+    /// The only applications and web sites it may go to.
+    public var binding = AccountBinding()
+    /// A person confirms with Touch ID or the password of this Mac each time that it is typed, whoever wants it.
+    public var confirm = false
 
-    static let allowVisibleKey = "allow_visible", allowUncheckedKey = "allow_unchecked"
+    /// The newer ones begin with a dot, which no name of a field may have: accounts of ViyVM 0.1.0 can have a field "confirm" of their own.
+    static let allowVisibleKey = "allow_visible", allowUncheckedKey = "allow_unchecked", visibleFieldsKey = ".visible_fields", appsKey = ".only_apps", sitesKey = ".only_sites", confirmKey = ".confirm"
+    private static let keys: Set = [allowVisibleKey, allowUncheckedKey, visibleFieldsKey, appsKey, sitesKey, confirmKey]
     /// Shown while typing anyway. Everything else is secret.
     static let visible: Set<String> = ["login", "email"]
     public static let totp = "totp"
@@ -20,6 +28,14 @@ public struct Credential: Sendable, Equatable {
     /// Not to be seen on the screen. One-time codes are asked for in ordinary fields and are worthless a minute later.
     public static func isSecret(_ field: String) -> Bool { !isVisible(field) && field != totp }
 
+    /// Whether a person allowed this field where it can be seen.
+    public func maySee(_ field: String) -> Bool { allowVisible || visibleFields.contains(field) }
+
+    /// Whether a person has to agree before this takes the place of the old one: it lets the same values go where they could not go before.
+    public func isLooser(than old: Credential) -> Bool {
+        allowVisible && !old.allowVisible || allowUnchecked && !old.allowUnchecked || !old.allowVisible && !visibleFields.isSubset(of: old.visibleFields) || !confirm && old.confirm || binding.isLooser(than: old.binding)
+    }
+
     public static func check(account: String) throws {
         guard !account.isEmpty, account.count <= 100, !account.contains(where: { $0.isNewline || $0 == "/" || $0.unicodeScalars.contains { $0.properties.generalCategory == .control } }) else {
             throw ViyError(.badRequest, "Bad account name.", hint: "Up to 100 characters, without line breaks and slashes.")
@@ -27,7 +43,7 @@ public struct Credential: Sendable, Equatable {
     }
 
     public static func check(field: String) throws {
-        guard field != allowVisibleKey, field != allowUncheckedKey, field.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression) != nil else {
+        guard !keys.contains(field), field.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression) != nil else {
             throw ViyError(.badRequest, "Bad field name \"\(field.prefix(40))\".", hint: "Letters, digits, - and _, for example login, email, password, totp, pin.")
         }
     }
@@ -36,12 +52,20 @@ public struct Credential: Sendable, Equatable {
     public init(json: JSONValue) throws {
         guard case .object(let o) = json else { throw ViyError(.badRequest, "An account has to be a JSON object.", hint: #"For example {"login": "…", "password": "…"}"#) }
         self.init()
-        for (k, v) in o {
-            if k == Self.allowVisibleKey || k == Self.allowUncheckedKey {
-                guard let b = v.bool else { throw ViyError(.badRequest, "\(k) must be true or false.") }
-                if k == Self.allowVisibleKey { allowVisible = b } else { allowUnchecked = b }
-                continue
-            }
+        func yes(_ k: String) throws -> Bool {
+            guard let v = o[k] else { return false }
+            guard let b = v.bool else { throw ViyError(.badRequest, "\(k) must be true or false.") }
+            return b
+        }
+        func list(_ k: String) throws -> [String] {
+            guard let v = o[k] else { return [] }
+            guard case .array(let a) = v, a.allSatisfy({ $0.string != nil }) else { throw ViyError(.badRequest, "\(k) must be a list of texts.") }
+            return a.compactMap(\.string)
+        }
+        allowVisible = try yes(Self.allowVisibleKey); allowUnchecked = try yes(Self.allowUncheckedKey); confirm = try yes(Self.confirmKey)
+        visibleFields = try Set(list(Self.visibleFieldsKey)); try visibleFields.forEach(Self.check(field:))
+        binding = try AccountBinding(apps: list(Self.appsKey), sites: list(Self.sitesKey))
+        for (k, v) in o where !Self.keys.contains(k) {
             try Self.check(field: k)
             guard let s = v.string else { throw ViyError(.badRequest, "The field \"\(k)\" must be text.") }
             if !s.isEmpty { fields[k] = Secret(s) }
@@ -53,6 +77,8 @@ public struct Credential: Sendable, Equatable {
         var o = fields.mapValues { JSONValue.string($0.reveal()) }
         if allowVisible { o[Self.allowVisibleKey] = .bool(true) }
         if allowUnchecked { o[Self.allowUncheckedKey] = .bool(true) }
+        if confirm { o[Self.confirmKey] = .bool(true) }
+        for (k, l) in [(Self.visibleFieldsKey, visibleFields.sorted()), (Self.appsKey, binding.apps), (Self.sitesKey, binding.sites)] where !l.isEmpty { o[k] = .array(l.map { .string($0) }) }
         return .object(o)
     }
 
@@ -73,8 +99,26 @@ public struct CredentialSummary: Codable, Equatable, Sendable {
     public var allowVisible: Bool?
     /// They may be typed into a VM without guest tools.
     public var allowUnchecked: Bool?
-    public init(account: String, fields: [String], allowVisible: Bool? = nil, allowUnchecked: Bool? = nil) { self.account = account; self.fields = fields; self.allowVisible = allowVisible; self.allowUnchecked = allowUnchecked }
-    init(_ account: String, _ c: Credential) { self.init(account: account, fields: c.fields.keys.sorted(), allowVisible: c.allowVisible, allowUnchecked: c.allowUnchecked) }
+    /// Nil instead of an empty list in all of these.
+    public var visibleFields, apps, sites: [String]?
+    /// A person confirms each time that it is typed.
+    public var confirm: Bool?
+    /// The images and VMs whose user this is; only in the list for the person.
+    public var usedBy: [String]?
+    public init(account: String, fields: [String], allowVisible: Bool? = nil, allowUnchecked: Bool? = nil, visibleFields: [String] = [], apps: [String] = [], sites: [String] = [], confirm: Bool = false) {
+        self.account = account; self.fields = fields; self.allowVisible = allowVisible; self.allowUnchecked = allowUnchecked
+        func some(_ l: [String]) -> [String]? { l.isEmpty ? nil : l }
+        self.visibleFields = some(visibleFields); self.apps = some(apps); self.sites = some(sites); self.confirm = confirm ? true : nil
+    }
+    init(_ account: String, _ c: Credential) { self.init(account: account, fields: c.fields.keys.sorted(), allowVisible: c.allowVisible, allowUnchecked: c.allowUnchecked, visibleFields: c.visibleFields.sorted(), apps: c.binding.apps, sites: c.binding.sites, confirm: c.confirm) }
+
+    /// The only applications and sites it goes to; none means everywhere.
+    public var places: [String] { (apps ?? []) + (sites ?? []) }
+    /// What a person allowed or forbade, for a list.
+    public var notes: [String] {
+        [allowVisible == true ? "may go into visible fields" : nil, visibleFields.map { "\($0.joined(separator: ", ")) may go into visible fields" }, allowUnchecked == true ? "may go into VMs without guest tools" : nil,
+         places.isEmpty ? nil : "only for \(places.joined(separator: ", "))", confirm == true ? "you confirm each time" : nil].compactMap { $0 }
+    }
 }
 
 public protocol CredentialStore: Sendable {
@@ -90,11 +134,17 @@ public protocol CredentialStore: Sendable {
 /// The accounts that can be the user of a VM.
 public enum MacAccount {
     /// The first that exists counts: the one named in the VM, `macos:` with the name of the VM or of its image, `macos` for all.
-    static func names(vm: String, _ meta: VMMeta) -> [String] { [meta.macAccount, "macos:\(vm)", meta.origin.map { "macos:\($0)" }, "macos"].compactMap { $0 } }
+    public static func names(vm: String, _ meta: VMMeta) -> [String] { [meta.macAccount, "macos:\(vm)", meta.origin.map { "macos:\($0)" }, "macos"].compactMap { $0 } }
+    /// The same for an image: what its copies find, unless there is an account for the copy alone.
+    public static func names(image: String, _ meta: VMMeta) -> [String] { [meta.macAccount, "macos:\(image)", "macos"].compactMap { $0 } }
     /// The name itself, and when it means the user of this VM, all others that do.
     public static func all(_ name: String, vm: String, _ meta: VMMeta) -> [String] {
         let own = names(vm: vm, meta)
         return own.contains(name) ? [name] + own.filter { $0 != name } : [name]
+    }
+    /// Whether it can be the user of a VM that nobody can look at now. A VM may name any account, but its login has to be a user name of macOS.
+    public static func mayBeUser(_ name: String, _ c: Credential) -> Bool {
+        name == "macos" || name.hasPrefix("macos:") || c.fields["login"]?.reveal().wholeMatch(of: /[a-z_][a-z0-9_-]{0,30}/) != nil
     }
     /// Saves it for all VMs of the image.
     static func command(vm: String, _ meta: VMMeta) -> String { "viy credentials set \(ShellWord.told("macos:\(meta.origin ?? vm)")) --field login --field password" }

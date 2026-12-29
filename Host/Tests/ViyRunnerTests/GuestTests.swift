@@ -1,6 +1,7 @@
 import Foundation
 import Synchronization
 import Testing
+import ViyCore
 import ViyProtocol
 @testable import ViyRunner
 
@@ -64,6 +65,103 @@ func socketPair() -> (FrameSocket, FrameSocket) {
     return check()
 }
 
+@Suite @MainActor struct PausedTests {
+    @Test func onlyWhatThisMacCanAnswerIsDone() throws {
+        for m in ["vm.exec", "vm.input", "vm.elements", "vm.changes", "vm.wait_for", "vm.copy", "vm.type_credential", "vm.record_start", "vm.permission", "vm.conditions", "vm.brand_new"] {
+            #expect(throws: ViyError.self, "\(m)") { try Paused.refuse(m, .paused) }
+            for s in [VMState.starting, .running, .guestReady] { try Paused.refuse(m, s) }
+        }
+        for m in ["vm.state", "vm.screenshot", "vm.events", "vm.stop", "vm.resume", "vm.pause", "vm.net_set"] { try Paused.refuse(m, .paused) }
+        #expect(Paused.answers.allSatisfy { Sorting.knows($0) })
+    }
+
+    /// The guest can't answer pings then. Without this the link was lost 15 seconds after each pause.
+    @Test func theLinkHoldsOverAPause() async throws {
+        let (host, guest) = socketPair(), closed = Flag(), link = Mutex<GuestConnection?>(nil)
+        GuestConnection.serve(host, ping: 0.03, timeout: 2, .init(opened: { c in link.withLock { $0 = c } }, event: { _, _ in }, closed: { _ in closed.set() }))
+        try guest.send(.hello(Hello(role: .session, version: "1")))
+        #expect(await eventually { link.withLock { $0 } != nil })
+        let c = try #require(link.withLock { $0 })
+        c.pause(true)
+        await #expect { try await c.call("x", timeout: 0.05) } throws: { ($0 as? ViyError)?.code == .vmPaused }
+        try await Task.sleep(for: .milliseconds(2500))
+        #expect(!closed.isSet)
+        c.pause(false)
+        // Whoever stays silent after it is gone, as before.
+        #expect(await eventually(5) { closed.isSet })
+    }
+}
+
+@Suite @MainActor struct PausedLinkTests {
+    /// Gives the hub its one part.
+    private func link(_ hub: GuestHub) async throws -> FrameSocket {
+        let (host, guest) = socketPair()
+        hub.serve(host); try guest.send(.hello(Hello(role: .root, version: "1")))
+        #expect(await eventually { hub.parts[.root] != nil })
+        #expect(try await heard(guest) == .welcome(Welcome()))
+        return guest
+    }
+    /// Not on the main actor, which the other side needs.
+    private func heard(_ guest: FrameSocket) async throws -> Message? { try await Task.detached { try guest.receiveMessage() }.value }
+    private func code(_ job: () async throws -> Void) async -> ViyError? { do { try await job(); return nil } catch { return error as? ViyError } }
+
+    @Test func aPauseAnswersWhoeverWaitsAndNothingIsSentDuringIt() async throws {
+        let hub = GuestHub(log: EventLog(run: "r")), guest = try await link(hub), began = ContinuousClock.now
+        let long = Task { try await hub.call(.root, "exec.run", timeout: 10) }
+        guard case .request(let r)? = try await heard(guest) else { Issue.record("no request"); return }
+        hub.pause(true); hub.interrupt()
+        #expect(await code { _ = try await long.value } == Paused.interruption)
+        #expect(await code { _ = try await hub.call(.root, "element.act", timeout: 10) } == Paused.refusal)
+        #expect(began.duration(to: .now) < .seconds(8))
+        // The answer that comes after the pause finds nobody, and the next thing the guest hears is what is asked then.
+        hub.pause(false)
+        try guest.send(.response(Response(id: r.id, result: .null)))
+        let next = Task { try await hub.call(.root, "after", timeout: 5) }
+        guard case .request(let n)? = try await heard(guest) else { Issue.record("no request"); return }
+        #expect(n.method == "after")
+        try guest.send(.response(Response(id: n.id, result: .int(1))))
+        #expect(try await next.value == .int(1))
+    }
+
+    @Test func aPartThatComesDuringAPauseIsPausedToo() async throws {
+        let hub = GuestHub(log: EventLog(run: "r"))
+        hub.pause(true)
+        let guest = try await link(hub)
+        #expect(await code { _ = try await hub.call(.root, "x", timeout: 0.2) } == Paused.refusal)
+        guest.shutdown()
+    }
+
+    @Test func namesAreForgottenAfterThePause() async throws {
+        let hub = GuestHub(log: EventLog(run: "r")), guest = try await link(hub), names = OldNames(hub), asked = Mutex<[String]>([]), began = ContinuousClock.now
+        hub.pause(true)
+        await names.rulesChanged(); await names.rulesChanged()
+        // Not the six seconds of a guest that doesn't answer.
+        #expect(began.duration(to: .now) < .seconds(5))
+        hub.pause(false)
+        Thread.detachNewThread { while case .request(let r)? = (try? guest.receiveMessage()) ?? nil { asked.withLock { $0.append(r.method) }; try? guest.send(.response(Response(id: r.id, result: .null))) } }
+        await names.forget(); await names.forget()
+        #expect(asked.withLock { $0 } == ["net.forget_names"])
+        guest.shutdown()
+    }
+
+    @Test func aPauseEndsACopy() async throws {
+        let hub = GuestHub(log: EventLog(run: "r")), guest = try await link(hub), transfers = TransferHub(), (near, far) = socketPair(), began = ContinuousClock.now
+        let copy = Task {
+            try await transfers.run(ask: { token in
+                let (a, b) = (near, far)
+                try b.send([.json(Data(token.utf8))]); transfers.accept(a)
+                return try await hub.call(.root, "files.transfer", timeout: 10)
+            }) { s in guard try s.receive() != nil else { throw Transfer.broken } }
+        }
+        guard case .request? = try await heard(guest) else { Issue.record("no request"); return }
+        try await Task.sleep(for: .milliseconds(200))
+        hub.pause(true); hub.interrupt()
+        #expect(await code { try await copy.value }?.code == .vmPaused)
+        #expect(began.duration(to: .now) < .seconds(8))
+        guest.shutdown(); far.shutdown()
+    }
+}
+
 @Suite @MainActor struct GuestHubTests {
     let log = EventLog(run: "r")
     private func types() -> [EventType] { try! log.page(.init(since: "r-0")).events.map(\.event.type) }
@@ -90,6 +188,23 @@ func socketPair() -> (FrameSocket, FrameSocket) {
         async let bad = hub.call(.root, "bad")
         #expect(try await good == .int(7))
         do { _ = try await bad; Issue.record("no error") } catch { #expect(error as? ViyError == ViyError(.badRequest, "no")) }
+    }
+
+    @Test func whoIsLoggedInIsAskedOfTheRootPart() async throws {
+        for (can, answer, expected) in [([.session], .object(["locked": .bool(false)]), false), ([.session], .object(["user": .string("u"), "locked": .bool(true)]), true), ([], .null, nil), ([.session], .string("macOS does not tell"), nil)] as [([Capability], JSONValue, Bool?)] {
+            let hub = GuestHub(log: log)
+            #expect(await hub.loggedIn() == nil)
+            let guest = try connect(hub, Hello(role: .root, version: "1", capabilities: can))
+            #expect(try guest.receiveMessage() == .welcome(Welcome()))
+            #expect(await eventually { hub.parts[.root] != nil })
+            Thread.detachNewThread { if case .request(let r)? = try? guest.receiveMessage() { try? guest.send(.response(answer.string.map { Response(id: r.id, error: ViyError(.internalError, $0)) } ?? Response(id: r.id, result: r.method == "session.get" ? answer : .null))) } }
+            #expect(await hub.loggedIn() == expected)
+            guest.shutdown()
+        }
+        let hub = GuestHub(log: log), guest = try connect(hub, Hello(role: .session, version: "1"))
+        #expect(await eventually { hub.parts[.session] != nil })
+        #expect(await hub.loggedIn() == true)
+        guest.shutdown()
     }
 
     @Test func silentGuestTimesOutAndLostOneFailsAtOnce() async throws {

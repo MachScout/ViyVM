@@ -11,13 +11,19 @@ enum FieldCheck {
 
     /// Guest tools that are only silent now, as during a start, are no reason to type blind.
     init(wanted: Bool, connected: Bool, meta: VMMeta) {
-        self = if !connected, meta.toolsVersion == nil, meta.toolsCan == nil { .impossible } else { wanted ? .on : .off }
+        self = if !connected, !meta.hasTools { .impossible } else { wanted ? .on : .off }
     }
     @MainActor init(_ host: VMHost) { self.init(wanted: host.checksFields, connected: !host.guest.parts.isEmpty, meta: host.bundle.meta) }
 
     /// Throws when nobody can look and the account does not allow that. A login and a one-time code may be seen.
     func allow(_ r: TypeCredentialRequest, _ account: Credential) throws {
-        guard self == .impossible, Credential.isSecret(r.field), !account.allowUnchecked else { return }
+        guard self == .impossible else { return }
+        // Also a login: whoever says where it may go means all of the account.
+        guard account.binding.isEmpty else {
+            throw ViyError(.wrongPlace, "The account \"\(r.account)\" is only for some applications or sites, and this VM has no guest tools that could tell where the focus is. Nothing was typed.", hint: "A person can type it from the window of the VM.")
+        }
+        // A field that may be visible somewhere is still not one that may go anywhere.
+        guard Credential.isSecret(r.field), !account.allowUnchecked else { return }
         throw ViyError(.notSecureField, "This VM has no guest tools, so ViyVM can't see whether a password field has the focus. Nothing was typed.",
                        hint: "A person can type it from the window of the VM, or allow it for this account: viy credentials set <account> --allow-unchecked")
     }
@@ -47,7 +53,7 @@ enum FieldPolicy {
             else { "the password field belongs to \(f.secureOwner?.name ?? "another application")" }
         if let why {
             throw ViyError(.notSecureField, "\(place); \(why). Nothing was typed.",
-                           hint: "Focus a password field first. A person can allow other fields for this account: viy credentials set <account> --allow-visible")
+                           hint: "Focus a password field first. A person can allow ordinary fields for \"\(field)\" alone: viy credentials set <account> --visible-field \(field)")
         }
     }
 }

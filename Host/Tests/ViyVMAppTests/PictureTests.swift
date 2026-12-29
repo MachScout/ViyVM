@@ -107,10 +107,10 @@ import ViyProtocol
             try draw("update-\(p.phase.rawValue)", NSSize(width: 520, height: 700), UpdateSheet(machines: m, name: "demo", status: s))
         }
         let accounts = Accounts.sample()
-        try draw("passwords", NSSize(width: 700, height: 460), PasswordsView(accounts: accounts, selection: "onedrive"))
+        try draw("passwords", NSSize(width: 700, height: 620), PasswordsView(accounts: accounts, selection: "onedrive"))
         try draw("passwords-none", NSSize(width: 700, height: 420), PasswordsView(accounts: Accounts([]) { _, _ in Data("[]".utf8) }))
-        try draw("account-new", NSSize(width: 480, height: 400), AccountSheet(accounts: accounts, account: nil) { _ in })
-        try draw("account-edit", NSSize(width: 480, height: 460), AccountSheet(accounts: accounts, account: CredentialSummary(account: "macos:ventura-13.6", fields: ["login", "password", "totp", "pin"], allowVisible: true)) { _ in })
+        try draw("account-new", NSSize(width: 480, height: 640), AccountSheet(accounts: accounts, account: nil) { _ in })
+        try draw("account-edit", NSSize(width: 480, height: 760), AccountSheet(accounts: accounts, account: CredentialSummary(account: "macos:ventura-13.6", fields: ["login", "password", "totp", "pin"], allowVisible: true)) { _ in })
         try draw("settings-general", NSSize(width: 540, height: 300), GeneralSettings(machines: m))
         try draw("settings-new", NSSize(width: 540, height: 340), NewMachineSettings())
         var rules = Policy(.careful); rules.folders = ["/Users/me/Projects"]; rules.accounts = ["bank": .deny]; rules.untilStop = [ViyCore.Grant(.network)]; rules.always = [ViyCore.Grant(.root), ViyCore.Grant(.files, "read /Users/me/Downloads/Tool.dmg")]

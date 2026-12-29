@@ -13,7 +13,7 @@ struct PolicyCommand: ParsableCommand {
         The rules hold for agents that use viy mcp. They keep an agent from doing something by mistake; they are no wall against a program on this \
         Mac that wants to get around them, for example an agent with a shell, which can run viy itself. What you do yourself has no rules.
 
-        allow: without asking. ask: a window on this Mac asks you each time. deny: not at all. What was never set is allowed. A change holds at once, \
+        allow: without asking. ask: a window on this Mac asks you each time. deny: not at all. What was never set is allowed, except builds, which are asked. A change holds at once, \
         also while the VM runs.
           viy policy vm                                     show the rules
           viy policy vm --preset careful                    ask before root, files, accounts, permissions, updates and deleting
@@ -30,6 +30,7 @@ struct PolicyCommand: ParsableCommand {
     @Option(help: "Commands as the user of the VM.") var commands: Decision?
     @Option(help: "Commands as root.") var root: Decision?
     @Option(help: "Files of this Mac that are copied or written: a rule, or a folder in which they are allowed. May be repeated; with folders alone the rest is denied.") var files: [String] = []
+    @Option(help: "Building Xcode projects on this Mac, which runs their scripts here. Asked without a rule.") var builds: Decision?
     @Option(help: "Typing accounts: a rule, or <account>=<rule>. May be repeated.") var accounts: [String] = []
     @Option(help: "Slowing, blocking and recording the network.") var network: Decision?
     @Option(help: "Permissions of macOS for applications.") var permissions: Decision?
@@ -45,7 +46,7 @@ struct PolicyCommand: ParsableCommand {
         if make != nil, !newVms { throw ValidationError("--make is only for --new-vms: it is not about one VM.") }
     }
 
-    private var single: [(PolicyKind, Decision?)] { [(.input, input), (.commands, commands), (.root, root), (.network, network), (.permissions, permissions), (.system, system), (.power, power), (.delete, delete), (.make, make)] }
+    private var single: [(PolicyKind, Decision?)] { [(.input, input), (.commands, commands), (.root, root), (.builds, builds), (.network, network), (.permissions, permissions), (.system, system), (.power, power), (.delete, delete), (.make, make)] }
     var changes: Bool { preset != nil || !files.isEmpty || !accounts.isEmpty || forgetAnswers || single.contains { $0.1 != nil } }
 
     /// What is given replaces the whole rule of its kind; everything else stays.

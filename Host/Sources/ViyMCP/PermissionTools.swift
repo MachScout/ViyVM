@@ -12,7 +12,7 @@ enum PermissionTools: ToolFile {
              inputSchema: Schema.object([
                  "vm": Schema.string("Name of the VM"),
                  "permission": Schema.one(PermissionKind.allCases.map(\.rawValue), "network_filter answers the question whether the application may filter the network"),
-                 "app": Schema.string("Bundle identifier of the application in /Applications; full_disk_access also takes that of a system extension"),
+                 "app": Schema.string("Bundle identifier of the application, also of one of macOS itself, such as com.apple.Terminal; full_disk_access also takes that of a system extension, and \(PermissionRequest.guestTools) for the commands of vm_exec and for vm_copy"),
                  "revoke": Schema.bool("True: take it away"),
              ], required: ["vm", "permission", "app"])),
     ]

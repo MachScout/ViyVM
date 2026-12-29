@@ -20,6 +20,7 @@ enum ConditionTools: ToolFile {
                  "freeSpace": Schema.string("How much of the disk is left, like 500MB; at least \(ConditionChange.leastSpace.text)"),
                  "appearance": Schema.one(Appearance.allCases.map(\.rawValue), "Light or dark"),
                  "accent": Schema.one(AccentColor.allCases.map(\.rawValue), "Accent color"),
+                 "textCorrections": Schema.bool("False: macOS leaves typed text as it is, without capitals, spelling or quotes of its own, in applications that start from then on"),
                  "moreContrast": Schema.bool("Increase contrast"),
                  "lessMotion": Schema.bool("Reduce motion"),
                  "lessTransparency": Schema.bool("Reduce transparency"),

@@ -41,7 +41,7 @@ struct Control {
     static func acts(_ r: Request) -> Bool {
         switch r.method {
         case "vm.input", "vm.element_action", "vm.type_credential", "vm.update_tools", "vm.apply_settings", "vm.request_accessibility", "vm.net_set", "vm.permission": true
-        case "vm.exec", "vm.exec_start", "vm.exec_root": true
+        case "vm.exec", "vm.exec_start", "vm.exec_secret", "vm.exec_root", "vm.pause", "vm.resume": true
         case "vm.exec_look": r.params["stop"]?.bool == true
         case "vm.copy": r.params["direction"]?.string != CopyRequest.Direction.fromVM.rawValue
         case "vm.stop": r.params["force"]?.bool != true

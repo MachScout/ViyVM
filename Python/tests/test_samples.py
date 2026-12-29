@@ -13,7 +13,7 @@ from viytest._element import Element, Found, Place, _covered
 from viytest._search import Criteria, One, Several, search
 from viytest._text import TextMatch, is_called
 from viytest._tree import Tree, labelled, visible_point
-from viytest._types import ElementInfo, Rect, WindowInfo, connection_line, event_line, lookup_line
+from viytest._types import ElementInfo, Ran, Rect, WindowInfo, connection_line, event_line, lookup_line
 
 FOLDER = Path(__file__).parents[2] / "Shared/Samples/viytest"
 CASES = json.loads((FOLDER / "cases.json").read_text())
@@ -138,7 +138,7 @@ def told(make: Any) -> Any:
 @pytest.mark.parametrize("n", range(len(CASES["conditions"])))
 def test_conditions(n: int) -> None:
     """The names too: a desktop that ViyTest has saved is found by them."""
-    calls = {"timeZone": "time_zone", "freeSpace": "free_space", "moreContrast": "more_contrast", "lessMotion": "less_motion", "lessTransparency": "less_transparency", "textSize": "text_size"}
+    calls = {"timeZone": "time_zone", "freeSpace": "free_space", "textCorrections": "text_corrections", "moreContrast": "more_contrast", "lessMotion": "less_motion", "lessTransparency": "less_transparency", "textSize": "text_size"}
 
     def make() -> Any:
         all_ = []
@@ -160,3 +160,8 @@ def test_the_language_of_one_application(n: int) -> None:
 def test_lines_of_the_system() -> None:
     assert [_conditions.failure(s) for s in CASES["condition_steps"]] == ANSWERS["condition_steps"]
     assert [SystemChange.decode(c).line for c in CASES["system_changes"]] == ANSWERS["system_changes"]
+
+
+def test_results_of_commands() -> None:
+    all_ = [Ran.decode(r) for r in CASES["results"]]
+    assert [[r.status, r.output, r.errors, r.timed_out, r.asked, r.hint] for r in all_] == ANSWERS["results"]

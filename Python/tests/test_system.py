@@ -184,7 +184,7 @@ def test_changes_come_in_parts() -> None:
 
 
 #: As macOS shows it to somebody who does not speak English.
-QUESTION = [el(0, "Window", "alert", at=rect(510, 110, 260, 196)), el(1, "StaticText", value="„viy-guest-daemon“ möchte auf Daten anderer Apps zugreifen.", at=rect(529, 213, 222, 34)),
+QUESTION = [el(0, "Window", "alert", at=rect(510, 110, 260, 196)), el(1, "StaticText", value="„ViyGuestTools“ möchte auf Daten anderer Apps zugreifen.", at=rect(529, 213, 222, 34)),
             el(1, "Button", "Nicht erlauben", id="action-button-3", at=rect(525, 261, 112, 30)), el(1, "Button", "Erlauben", id="action-button-1", at=rect(643, 261, 112, 30))]
 OLD, NEW = (AppVersion._of(ASKED[n][0]["installed"]["version"]) for n in ("the old one is there", "the new one is there"))
 
@@ -201,6 +201,8 @@ class Installed(MadeUpRunner):
         self.update_works = update_works
         #: How many times macOS asks whether the guest tools may read something; commands that read settings and files wait until then.
         self.questions = 0
+        #: Whether ViyVM says that a command waits for macOS, and whose window the question is in.
+        self.told, self.sure_after, self.asker = True, 0, "com.apple.UserNotificationCenter"
         #: What the command for the settings says when macOS lets nobody into the sandbox.
         self.refused = ""
         self.windows = [win("w9", "UserNotificationCenter", QUESTION[0]["frame"], "alert", 3)]
@@ -212,13 +214,13 @@ class Installed(MadeUpRunner):
             self.apps = [self.front]
         if self.questions:
             if method == "vm.elements":
-                return look(*QUESTION)
+                return look(*QUESTION, app={"pid": 9, "name": "UserNotificationCenter", "bundleID": self.asker}) if params.get("app", self.asker) == self.asker else look(app=None)
             if method == "vm.input":
                 self.done.append("allow")
                 self.questions -= 1
                 return None
             if method == "vm.exec" and params["command"][3:4] in (["settings"], ["files"]):
-                return {"status": 143, "output": "", "errors": "", "timedOut": True}
+                return {"status": 143, "output": "", "errors": "", "timedOut": True, **({"asked": QUESTION[1]["value"]} if self.told and params["timeout"] >= self.sure_after else {})}
         if method == "vm.input":
             self.done.append("quit")
             self.runs = not self.quits
@@ -295,8 +297,19 @@ def test_the_question_of_macos_about_the_guest_tools_is_answered(bundles: None) 
     u = r.vm().update(OLD, NEW, keeping=KEEPING)
     assert r.done == ["allow", "allow", "settings", "copy to /Applications/Notes.app"]
     r.questions = 1
+    # The guest tools need some seconds to be sure, and a slow VM more than the first try gives them.
+    r.sure_after = 20
     r.data = ASKED["data after"][0]["data"]
     assert str(u.changes()[0]) == "the setting added is new" and r.questions == 0
+
+
+@pytest.mark.parametrize("told, asker", [(False, "com.apple.UserNotificationCenter"), (True, "com.example.editor")])
+def test_only_the_question_of_macos_is_answered(bundles: None, told: bool, asker: str) -> None:
+    """Nothing is clicked when the command only takes long, or when the name is in a window of somebody else."""
+    r = Installed(LOOK_OLD)
+    r.runs, r.questions, r.told, r.asker = False, 1, told, asker
+    r.vm().update(OLD, NEW)
+    assert r.questions == 1 and "allow" not in r.done
 
 
 def test_an_update_goes_on_when_macos_lets_nobody_into_the_sandbox(bundles: None) -> None:

@@ -114,7 +114,7 @@ public struct RecipeRunner {
         // Since when the screen has something on it that no entry of the recipe fits.
         var strange: Date?
         func stuck(_ why: String, _ texts: [RecognizedText]) -> ViyError {
-            ViyError(.timeout, "\(why) The screen is in \(g.keepPicture()). On it: \(texts.map(\.text).joined(separator: " | ").prefix(500))")
+            ViyError(.timeout, "\(why) The screen is in \(g.keepPicture()). On it: \(account.hidden(in: texts.map(\.text).joined(separator: " | ")).prefix(500))")
         }
         // The greeting of macOS 13 stops after two minutes with nobody there, maybe in a language that is not read here. The mouse wakes it.
         func nudge() {
@@ -179,9 +179,9 @@ public struct RecipeRunner {
         if let t = step.type { try g.perform([.type(t)]) }
         if let a = step.account {
             switch a {
-            case "user": try g.perform([.type(account.user)])
-            case "fullName": try g.perform([.type(account.fullName)])
-            case "password": try g.perform([.type(account.password.reveal())])
+            case "user": try g.perform([account.typed(.user)])
+            case "fullName": try g.perform([account.typed(.fullName)])
+            case "password": try g.perform([account.typed(.password)])
             default: throw ViyError(.internalError, "The recipe asks for \"\(a)\" of the account.")
             }
         }
@@ -204,18 +204,63 @@ public struct GuestAccount: Sendable {
     public init(user: String, password: Secret, fullName: String? = nil) { self.user = user; self.password = password; self.fullName = fullName ?? user }
 
     /// From JSON: {"user": "…", "password": "…", "fullName": "…"}
-    public init(file: URL) throws {
+    public init(file: URL) throws { try self.init(json: (try? Data(contentsOf: file)) ?? Data(), from: file.path) }
+    /// `from` is where it comes from, for the error.
+    public init(json: Data, from: String) throws {
         struct File: Decodable { var user, password: String; var fullName: String? }
-        guard let f = (try? Data(contentsOf: file)).flatMap({ try? JSONDecoder().decode(File.self, from: $0) }), !f.user.isEmpty, !f.password.isEmpty else {
-            throw ViyError(.badRequest, "Can't read the account from \(file.path).", hint: #"It has to be JSON: {"user": "…", "password": "…", "fullName": "…"}"#)
+        guard let f = try? JSONDecoder().decode(File.self, from: json), !f.user.isEmpty, !f.password.isEmpty else {
+            throw ViyError(.badRequest, "Can't read the account from \(from).", hint: #"It has to be JSON: {"user": "…", "password": "…", "fullName": "…"}"#)
         }
         self.init(user: f.user, password: Secret(f.password), fullName: f.fullName)
         try check()
     }
 
+    /// An account of the credentials, with `login`, `password` and maybe `fullName`.
+    public init(_ c: Credential, named name: String) throws {
+        guard let user = c.fields["login"], let password = c.fields["password"] else { throw ViyError(.credentialNotFound, "The account \"\(name)\" needs login and password.", hint: "Set them: viy credentials set \(ShellWord.told(name))") }
+        // Setup Assistant is no application or site, and nobody sits there to confirm.
+        guard !c.confirm, c.binding.isEmpty else {
+            throw ViyError(.badRequest, "The account \"\(name)\" is only for some applications or sites, or you confirm each time that it is typed. A build types it by itself.", hint: "Take that away until the image is built: viy credentials set \(ShellWord.told(name)) --anywhere --no-confirm. Or give the build another account with --credentials.")
+        }
+        self.init(user: user.reveal(), password: password, fullName: c.fields[Self.fullNameField]?.reveal())
+        try check()
+    }
+    private static let fullNameField = "fullName"
+    var credential: Credential { Credential(fields: ["login": Secret(user), "password": password].merging(fullName == user ? [:] : [Self.fullNameField: Secret(fullName)]) { a, _ in a }) }
+
+    public enum Part: String { case user, password, fullName }
+    /// The only way in which a part of the account gets to the keyboard of a VM: as an action that no journal and no error tells.
+    func typed(_ p: Part) -> InputAction {
+        let value = switch p { case .user: user; case .password: password.reveal(); case .fullName: fullName }
+        return .secret(value, field: p.rawValue)
+    }
+
+    /// What a screen or a program in the VM said, without the values of this account. The names that ViyVM itself gives are none; and a user's name
+    /// stays where it is a part of a path or of a longer name.
+    func hidden(in text: String) -> String {
+        let made = Self.made(), names = [(fullName, "‹fullName›", made.fullName), (user, "‹user›", made.user)].filter { !$0.0.isEmpty && $0.0 != $0.2 }
+        let secret = password.reveal(), t = secret.isEmpty ? text : text.replacing(secret, with: "‹password›")
+        return names.reduce(t) { t, n in
+            t.replacingOccurrences(of: "(?<![\\w./:-])\(NSRegularExpression.escapedPattern(for: n.0))(?![\\w/-])", with: n.1, options: [.regularExpression, .caseInsensitive])
+        }
+    }
+
+    /// What to say about a file with a password that others on this Mac can read; nil when only its owner can.
+    public static func warning(_ file: URL) -> String? {
+        guard let mode = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.posixPermissions] as? Int, mode & 0o044 != 0 else { return nil }
+        return "Other users of this Mac can read the password in \(file.path). Close it to them: chmod 600 \(ShellWord.told(file.path))"
+    }
+
     /// A password that is typed the same with every keyboard of macOS that has Latin letters in their places.
     public static func made(user: String = "viy") -> GuestAccount {
         GuestAccount(user: user, password: Secret(String((0..<20).map { _ in "abcdefghjkmnprstuvwx23456789".randomElement()! })), fullName: "ViyVM")
+    }
+
+    /// Whether it looks like one from `made`, and nobody has given it rules.
+    static func isMade(_ c: Credential) -> Bool {
+        let m = made()
+        return c == Credential(fields: c.fields) && Set(c.fields.keys) == ["login", "password"] && c.fields["login"]?.reveal() == m.user
+            && c.fields["password"]?.reveal().wholeMatch(of: /[abcdefghjkmnprstuvwx23456789]{20}/) != nil
     }
 
     func check() throws {

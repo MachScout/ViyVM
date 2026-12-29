@@ -24,7 +24,7 @@ extension GuestDriver {
         guard let settings = try status().windows?.first(where: { $0.app.bundleID == "com.apple.systempreferences" && $0.layer == 0 }) else { throw failed("no settings window") }
         try input(.wait(ms: 500), .click(x: settings.frame.x + settings.frame.width - 43, y: row.center.y))
         try wait("password prompt", 10) { t in t.contains { $0.text.contains("Modify Settings") } && t.contains { $0.text == "Password" } ? true : nil }
-        try input(.type(account.password.reveal()), .key("return"), .wait(ms: 1500))
+        try input(account.typed(.password), .key("return"), .wait(ms: 1500))
     }
 
     /// macOS 27: there is no dialog. ViyGuestTools is added from the applications that asked lately, with control of the whole
@@ -60,6 +60,6 @@ extension GuestDriver {
         log("confirmed 5 items")
         try click(wait("the button", 5) { t in t.first { $0.text.hasPrefix("Allow System") } })
         try wait("password prompt", 15) { t in t.contains { $0.text.contains("Modify Settings") } && t.contains { $0.text.contains("Password") } ? true : nil }
-        try input(.type(account.password.reveal()), .key("return"), .wait(ms: 1500))
+        try input(account.typed(.password), .key("return"), .wait(ms: 1500))
     }
 }

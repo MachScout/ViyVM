@@ -44,7 +44,35 @@ import ViyProtocol
     @Test func everyToolIsSorted() {
         #expect(ToolList.all.map(\.name).filter { !ToolPolicy.knows($0) } == [], "sort them in ToolPolicy.swift")
         for t in ToolList.files.flatMap({ $0.all }) where t.inputSchema.objectValue?["properties"]?.objectValue?["file"] != nil { #expect(ToolPolicy.writes[t.name] == "file", "\(t.name) writes a file on this Mac") }
+        #expect(ToolList.all.filter { $0.inputSchema.objectValue?["properties"]?.objectValue?["project"] != nil }.map(\.name) == Array(ToolPolicy.builds.keys))
         #expect(ToolPolicy.throughRunner.isDisjoint(with: ToolPolicy.here))
+    }
+
+    @Test func aBuildIsAskedOnceForAProject() throws {
+        let r = try Room(), p = r.home.url.appending(path: "My.xcodeproj").path
+        try FileManager.default.createDirectory(atPath: p, withIntermediateDirectories: true)
+        r.answer(.no); #expect(r.code { _ = try r.access.allowBuilding(p, vm: "a") } == .notApproved)
+        r.asked.withLock { #expect($0.count == 1 && $0[0].kind == .builds && $0[0].details.hasSuffix("/My.xcodeproj")) }
+        try r.home.changePolicy("a") { $0.set(.builds, .ask) }
+        r.answer(.always); try r.access.allowBuilding(p, vm: "a")(); try r.access.allowBuilding(p, vm: "a")()
+        #expect(r.code { _ = try r.access.allowBuilding(r.home.url.path + "/Other.xcodeproj", vm: "b") } != nil)
+        try r.home.changePolicy("a") { $0.set(.builds, .deny) }; #expect(r.code { _ = try r.access.allowBuilding(p, vm: "a") } == .notAllowed)
+        #expect(r.entries.answers == ["no", "always", "deny"])
+        // What was built is not changed by an agent before it is copied.
+        #expect(try r.home.protectedPlaces(support: r.home.url).contains(HostPath(r.home.url.path + "/xcode")))
+    }
+
+    @Test func untilTheMachineStopsEndsWithTheMachine() throws {
+        let r = try Room(), p = r.home.url.appending(path: "My.xcodeproj").path
+        try FileManager.default.createDirectory(atPath: p, withIntermediateDirectories: true)
+        r.answer(.run); try r.access.allowBuilding(p, vm: "a")(); try r.access.allowBuilding(p, vm: "a")()
+        #expect(try r.home.policy("a").untilStop == [Grant(.builds, HostPath(p).path)] && r.entries.answers == ["run"])
+        // As the runner does when the VM stops and starts.
+        try r.home.changePolicy("a") { $0.untilStop = [] }
+        r.answer(.no); #expect(r.code { _ = try r.access.allowBuilding(p, vm: "a") } == .notApproved)
+        // Nobody here sees when a VM on another Mac stops.
+        r.answer(.once); _ = try r.desk.passBuild(p, vm: nil, far: "studio/v")
+        #expect(r.asked.withLock { $0.last?.choices } == [.once, .always, .no])
     }
 
     @Test func withoutRulesAllGoesOn() throws {
@@ -57,7 +85,7 @@ import ViyProtocol
         let r = try Room()
         try r.home.changePolicy("a") { $0 = Policy(.looking) }; try r.home.changePolicy(nil) { $0[.make] = .deny }
         #expect(r.code { try r.access.delete("a") } == .notAllowed && r.isThere)
-        #expect(r.code { try r.access.start("a", wait: false, fresh: false, network: false) } == .notAllowed)
+        #expect(r.code { try r.access.start("a", wait: false, fresh: false, network: false, recovery: false) } == .notAllowed)
         #expect(r.code { try r.access.clone("img", to: "b", .automatic, state: true) } == .notAllowed && (try? r.home.find("b")) == nil)
         #expect(r.entries.answers == ["deny", "deny", "deny"])
     }
@@ -106,7 +134,7 @@ import ViyProtocol
     @Test func networkControlNeedsItsOwnRule() throws {
         let r = try Room()
         try r.home.changePolicy("a") { $0[.network] = .deny }
-        #expect(r.code { try r.access.start("a", wait: false, fresh: false, network: true) } == .notAllowed)
+        #expect(r.code { try r.access.start("a", wait: false, fresh: false, network: true, recovery: false) } == .notAllowed)
     }
 
     @Test func nobodyIsThere() throws {
@@ -131,7 +159,7 @@ import ViyProtocol
     @Test func whatRunsIsNotDoneWithoutAQuestion() throws {
         let r = try Room(), lock = try VMLock(r.home.folder(.vms).appending(path: "a"), .exclusive)
         for k in [PolicyKind.delete, .power] { try r.home.changePolicy("a") { $0[k] = .ask } }
-        #expect(r.code { try r.access.delete("a") } == .vmInUse && r.code { try r.access.start("a", wait: false, fresh: false, network: false) } == .vmInUse)
+        #expect(r.code { try r.access.delete("a") } == .vmInUse && r.code { try r.access.start("a", wait: false, fresh: false, network: false, recovery: false) } == .vmInUse)
         lock.release(); #expect(r.isThere && r.entries.answers.isEmpty)
     }
 
@@ -167,7 +195,7 @@ import ViyProtocol
         let asked = r.asked.withLock { $0 }
         #expect(Speech.test(in: .en) { asked.map { $0.title.replacing("An agent (mcp-1) wants to ", with: "") } } == [
             "write to this Mac from “studio/t”", "write to this Mac from “studio/t”, and may replace what is there", "take a file of this Mac into “studio/t”",
-            "start, stop or save “studio/t”", "delete the machine “studio/t” or its saved state"])
+            "start, pause, stop or save “studio/t”", "delete the machine “studio/t” or its saved state"])
         // The rules for new VMs are the ones that would change.
         #expect(Speech.test(in: .en) { asked[0].button(.always) } == "Always" && asked.allSatisfy { $0.vm == nil })
         #expect(r.entries.vms == Array(repeating: far, count: 5))

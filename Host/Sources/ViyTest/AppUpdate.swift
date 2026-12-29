@@ -210,11 +210,21 @@ extension AppData {
     /// an application in a sandbox; until then the command waits. That is about ViyVM and not about the application under test, so the answer
     /// is given here, and the command once more.
     private static func run(_ vm: VM, _ command: [String], timeout: Double) async throws -> ExecResult {
-        let buttons = vm.dialog(containing: "viy-guest-daemon").button()
+        // Up to guest tools of 0.1.0 a question is told only when this is over. Newer ones tell it sooner, but need up to 11 s to be sure of it.
+        var limit = min(15, timeout)
         for _ in 0..<5 {
-            let r = try await vm.exec(ExecRequest(command: command, timeout: 5))
+            let r = try await vm.exec(ExecRequest(command: command, timeout: limit))
             guard r.timedOut else { return r }
-            guard let n = try? await buttons.all().count, n > 1 else { break }
+            // Without a question the command only takes long, and nothing on the screen is about it.
+            guard let asked = r.asked else {
+                guard limit < timeout else { return r }
+                limit = timeout
+                continue
+            }
+            // Up to guest tools of 0.1.0 macOS names the daemon, later the application around it.
+            let dialog = vm.app(id: "com.apple.UserNotificationCenter").place.adding(Criteria(role: .window, holds: .part(asked.contains("viy-guest-daemon") ? "viy-guest-daemon" : "ViyGuestTools"))), buttons = dialog.button()
+            // With two of them it is not known which one is meant.
+            guard let there = try? await dialog.all().count, there == 1, let n = try? await buttons.all().count, n > 1 else { break }
             // Its words are in the language of the VM, but in all versions the last button is the one that allows it.
             try await buttons[n - 1].click()
         }

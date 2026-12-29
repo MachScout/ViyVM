@@ -15,19 +15,17 @@ if let i = CommandLine.arguments.firstIndex(of: "--transfer"), i + 1 < CommandLi
 if let i = CommandLine.arguments.firstIndex(of: Conditions.word) { Conditions.child(CommandLine.arguments.dropFirst(i + 1).first) }
 guard getuid() == 0 else { log("viy-guest-daemon must run as root"); exit(1) }
 
-struct SessionAnswer: Encodable { var user: String?; var locked: Bool? }
-
 let door = LinkDoor(.root), desk = SessionDesk()
 desk.start()
 HostLink(
     hello: {
         let os = ProcessInfo.processInfo.systemVersion
-        return Hello(role: .root, version: guestToolsVersion, os: os.version, build: os.build, user: "root", capabilities: [.power, .session, .exec, .files, .tools, .ports, .growDisk, .background, .asRoot, .dialed] + Part.all.flatMap(\.can))
+        return Hello(role: .root, version: guestToolsVersion, os: os.version, build: os.build, user: "root", capabilities: [.power, .session, .exec, .files, .tools, .ports, .growDisk, .background, .asRoot, .dialed, .sharedAccess] + Part.all.flatMap(\.can))
     },
     handlers: Part.handlers(with: [
         "session.get": { _ in
-            let s = ConsoleSession.current()
-            return try JSONValue(encoding: SessionAnswer(user: s?.user, locked: s?.locked))
+            let s = try ConsoleSession.read()
+            return try JSONValue(encoding: ScreenUser(user: s?.user, locked: s?.locked))
         },
         // Only for the login screen: with a user logged in ViyGuestTools.app knows more.
         "focus.get": { _ in
@@ -63,6 +61,10 @@ HostLink(
         "tools.update": { try ToolsUpdate.run($0.decode()) },
         "exec.run": { try JSONValue(encoding: UserProcess.run($0.decode(ExecRequest.self))) },
         "exec.start": { try JSONValue(encoding: UserProcess.start($0.decode())) },
+        // The runner has seen that macOS asks for something and nobody answers. Also for a copy, by its token.
+        "exec.end_waiting": { try .bool(CommandRunner.endWaiting(($0.decode() as CommandRequest).id)) },
+        // The same for one in the background, which is left alone.
+        "exec.waits": { try .bool(UserProcess.waits(($0.decode() as CommandRequest).id)) },
         "exec.look": { try JSONValue(encoding: UserProcess.look($0.decode())) },
     ]),
     inbox: door.inbox()

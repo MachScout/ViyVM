@@ -34,14 +34,15 @@ extension Home {
     }
 
     /// The same for folders that are neither images nor VMs, such as the steps of a build. `rules` are those for new VMs.
+    /// `foreign` is for the VM of somebody else: nothing is written into its folder.
     @discardableResult
-    public static func copy(_ from: VMBundle, to target: URL, identity: IdentityChoice = .keep, fullCopy: Bool = false, state: Bool = true, testOwner: ProcessMark? = nil, ready: ReadyMark? = nil, shares: Bool = true, rules: Policy? = nil, progress: CopyProgress? = nil) throws -> VMBundle {
+    public static func copy(_ from: VMBundle, to target: URL, identity: IdentityChoice = .keep, fullCopy: Bool = false, state: Bool = true, testOwner: ProcessMark? = nil, ready: ReadyMark? = nil, shares: Bool = true, rules: Policy? = nil, foreign: Bool = false, progress: CopyProgress? = nil) throws -> VMBundle {
         let source = from.name, name = target.lastPathComponent, folder = target.deletingLastPathComponent()
         let files = FileManager.default
         func taken() -> ViyError { ViyError(.vmExists, "\"\(name)\" already exists.", hint: "Choose another name or delete it.") }
         if files.fileExists(atPath: target.path) { throw taken() }
-        let lock = try VMLock(from.url, .shared)
-        defer { lock.release() }
+        let lock = foreign ? nil : try VMLock(from.url, .shared), theirs = foreign ? try SourceLock(from) : nil
+        defer { lock?.release(); theirs?.release() }
         // Shared folders belong to one Mac, so images don't keep them; and a saved state fits only with them.
         let withoutShares = !shares && from.meta.extras?.shares != nil
         let withState = state && !withoutShares && files.fileExists(atPath: from.savedState.path)
@@ -62,8 +63,12 @@ extension Home {
             let meter = CopyMeter(moved.map(\.0), progress)
             var copy = VMBundle(url: partial, config: from.config, meta: from.meta)
             for (file, new) in moved {
-                if full { try meter.copy(file, to: partial.appending(path: new)) } else { try cloneFile(file, to: partial.appending(path: new)) }
+                let to = partial.appending(path: new)
+                if full { try meter.copy(file, to: to) } else { try cloneFile(file, to: to) }
+                // The copy of a file that nobody may change could not be used.
+                if foreign { chflags(to.path, 0); chmod(to.path, 0o600) }
             }
+            try theirs?.check(from)
             if !withState {
                 copy.config.macAddress = MachineIdentity.randomMAC()
                 copy.config.machineIdentifier = identity.identifier(for: from.config)

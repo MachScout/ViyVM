@@ -1,5 +1,6 @@
 import Foundation
 import IOKit
+import ViyProtocol
 
 /// The user at the screen, readable by any process.
 public struct ConsoleSession: Equatable, Sendable {
@@ -9,11 +10,22 @@ public struct ConsoleSession: Equatable, Sendable {
     /// Process that holds secure keyboard entry, which password fields turn on.
     public var secureInputPID: Int32?
 
-    public static func current() -> ConsoleSession? {
+    public static func current() -> ConsoleSession? { try? read() }
+
+    /// Nil only when nobody is logged in; throws when macOS does not tell.
+    public static func read() throws -> ConsoleSession? {
         let root = IORegistryGetRootEntry(kIOMainPortDefault)
         defer { IOObjectRelease(root) }
-        guard let users = IORegistryEntryCreateCFProperty(root, "IOConsoleUsers" as CFString, nil, 0)?.takeRetainedValue() as? [[String: Any]] else { return nil }
-        return parse(users)
+        return try told(IORegistryEntryCreateCFProperty(root, "IOConsoleUsers" as CFString, nil, 0)?.takeRetainedValue())
+    }
+
+    static func told(_ value: Any?) throws -> ConsoleSession? {
+        let silent = ViyError(.internalError, "macOS does not tell who is at the screen.")
+        guard let users = value as? [[String: Any]] else { throw silent }
+        if let s = parse(users) { return s }
+        // Somebody whose login is done, but not who.
+        if users.contains(where: { $0["kCGSSessionOnConsoleKey"] as? Bool == true && $0["kCGSessionLoginDoneKey"] as? Bool == true && ($0["kCGSSessionUserNameKey"] as? String == nil || $0["kCGSSessionUserIDKey"] as? NSNumber == nil) }) { throw silent }
+        return nil
     }
 
     static func parse(_ users: [[String: Any]]) -> ConsoleSession? {

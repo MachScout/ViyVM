@@ -32,6 +32,7 @@ Agents have the tool `vm_conditions`. Conditions stay over a restart, in a saved
 | `--free-space` | everything |
 | `--appearance light`, `dark`, `auto` | also running applications |
 | `--accent` | applications that start from then on; some running ones |
+| `--no-text-corrections` | applications that start from then on: see [below](#corrections-of-typed-text) |
 | `--more-contrast`, `--less-motion`, `--less-transparency` | also running applications; `--no-…` switches off |
 | `--text-size small`, `standard`, `large`, `huge` | macOS 14 or later, and only for applications that follow it, such as Finder, Mail and Notes |
 
@@ -42,6 +43,25 @@ does not tell so itself; otherwise the answer says `FAILED` and why.
 
 A time zone has the name of its file in `/usr/share/zoneinfo`, such as `Europe/Kyiv`, `Asia/Kolkata` or `UTC`. For Kyiv macOS 13 has only
 the older name, takes the new one all the same, and tells `Europe/Kiev`.
+
+## Corrections of typed text
+
+macOS makes capital letters, corrects words, puts a period for two spaces, and typographic quotes and dashes for plain ones, while somebody
+types in an application that lets it. So `hello` becomes `Hello` in TextEdit. This comes from macOS and not from ViyVM, and applications
+have it for their users, so ViyVM leaves it on. To get exactly what `type` types there are three ways:
+
+- `paste` instead of `type`: macOS corrects nothing in it.
+- For one application, without a change of the VM:
+
+  ```bash
+  viy exec demo -- /usr/bin/open -b com.example.MyApp --args -NSAutomaticCapitalizationEnabled NO -NSAutomaticSpellingCorrectionEnabled NO
+  ```
+
+- For all that start from then on: `viy conditions demo --no-text-corrections`. It switches off the settings of the user that are in System
+  Settings › Keyboard › Edit…, and `--reset` gives each one back as it was. An application that runs already has to be started again. One
+  with a menu *Edit › Substitutions* may have choices of its own, which stay.
+
+The state is `on`, `off`, or `partly` when only some are switched off.
 
 ## Language
 

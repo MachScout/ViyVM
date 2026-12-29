@@ -70,34 +70,43 @@ private func field(_ role: String, editable: Bool = true, secure: Bool = false) 
     }
 
     @Test func secretsNeedThePermissionOfTheAccount() throws {
-        func code(_ c: FieldCheck, _ field: String, _ allowed: Bool) -> ViyError.Code? {
-            do { try c.allow(.init(account: "a", field: field, submit: false), Credential(allowUnchecked: allowed)); return nil } catch { return (error as? ViyError)?.code }
+        func code(_ c: FieldCheck, _ field: String, _ allowed: Bool, _ account: Credential? = nil) -> ViyError.Code? {
+            do { try c.allow(.init(account: "a", field: field, submit: false), account ?? Credential(allowUnchecked: allowed)); return nil } catch { return (error as? ViyError)?.code }
         }
         #expect(code(.impossible, "password", false) == .notSecureField && code(.impossible, "pin", false) == .notSecureField)
         #expect(code(.impossible, "password", true) == nil && code(.on, "password", false) == nil && code(.off, "password", false) == nil)
         for f in ["login", "email", "totp"] { #expect(code(.impossible, f, false) == nil) }
+        // Nobody can tell which application it is, so an account with a place goes nowhere there.
+        var bound = Credential(allowVisible: true, allowUnchecked: true); bound.binding = try AccountBinding(apps: ["com.apple.Terminal"], sites: [])
+        for f in ["login", "password", "totp"] { #expect(code(.impossible, f, false, bound) == .wrongPlace && code(.on, f, false, bound) == nil) }
+        var one = Credential(); one.visibleFields = ["code"]
+        #expect(code(.impossible, "code", false, one) == .notSecureField && code(.impossible, "password", false, one) == .notSecureField)
+        // Allowed in a terminal is not allowed anywhere.
+        #expect(code(.impossible, "password", false, Credential(allowVisible: true)) == .notSecureField)
     }
 }
 
 @Suite @MainActor struct CredentialTyperTests {
     /// Remembers the keys and moves the focus after so many questions.
     @MainActor final class Desk {
-        var asked = 0, moveAfter = Int.max, secureAfter = 0, fails = false
+        var asked = 0, moveAfter = Int.max, backAfter = Int.max, secureAfter = 0, fails = false, account = Credential(), allowed: AccountPlace?, keyboard = Keyboard.us
         var steps: [InputStep] = []
         var info = FocusInfo(accessibility: true, app: safari, secureOwner: safari, field: field("TextField", secure: true), token: "a")
-        func focus(_ ref: String?) throws -> FocusInfo {
+        func focus(_ ref: String?, _ page: Bool) throws -> FocusInfo {
             asked += 1
             var i = info; i.onRef = ref.map { _ in true }
             if asked <= secureAfter { i.secureInput = false; i.secureOwner = nil; i.token = "early" }
-            if asked > moveAfter { if fails { throw ViyError(.timeout, "x") }; i.token = "b" }
+            if !page { i.page = nil }
+            if asked > moveAfter, asked <= backAfter { if fails { throw ViyError(.timeout, "x") }; i.token = "b" }
             return i
         }
         /// Keys pressed, without modifiers.
         var codes: [UInt16] { steps.compactMap { if case .key(let c, true, _) = $0 { c } else { nil } } }
         func type(_ text: String, submit: Bool = false, field: String = "password", allow: Bool = false) async throws -> TypeCredentialResult {
-            var typer = CredentialTyper(focus: { try self.focus($0) }, press: { self.steps += $0 })
+            var typer = CredentialTyper(focus: { try self.focus($0, $1) }, press: { self.steps += $0 }, keyboard: { self.keyboard }), account = account
+            typer.returning = .milliseconds(backAfter == .max ? 60 : 5000); if allow { account.allowVisible = true }
             typer.patience = secureAfter == .max ? .milliseconds(200) : .seconds(30); typer.loginPause = .milliseconds(200)
-            return try await typer.type(Secret(text), .init(account: "acc", field: field, submit: submit), allowVisible: allow)
+            return try await typer.type(Secret(text), .init(account: "acc", field: field, submit: submit), account, allowed: allowed)
         }
     }
 
@@ -120,11 +129,85 @@ private func field(_ role: String, editable: Bool = true, secure: Bool = false) 
         }
     }
 
+    /// Once a login into a page ended in the middle, while Safari showed its list of passwords. The same field again is no reason to stop.
+    @Test(arguments: [false, true]) func aFieldThatAnswersAgainGoesOn(_ silent: Bool) async throws {
+        for n in 1...6 {
+            let d = Desk(); d.moveAfter = n; d.backAfter = n + 3; d.fails = silent
+            #expect(try await d.type("abcd", submit: true) == .init(outcome: .typed, app: "Safari", name: "F", secure: true, submitted: true))
+            #expect(d.codes == [0, 0, 11, 8, 2, 36], "nothing twice and nothing left out")
+        }
+    }
+
+    /// Safari was seen to say nothing for longer than the whole time that a field may be away.
+    @Test func oneLongSilenceIsNotTheEnd() async throws {
+        let d = Desk(); d.moveAfter = 3; d.backAfter = 4; d.fails = true
+        var typer = CredentialTyper(focus: { if d.asked == 3 { try await Task.sleep(for: .milliseconds(300)) }; return try d.focus($0, $1) }, press: { d.steps += $0 }); typer.returning = .milliseconds(200)
+        #expect(try await typer.type(Secret("ab"), .init(account: "acc", field: "password"), Credential()).outcome == .typed && d.codes == [0, 0, 11])
+    }
+
+    private func code(_ body: () async throws -> Void) async -> ViyError.Code? { do { try await body(); return nil } catch { return (error as? ViyError)?.code } }
+
+    @Test func anAccountGoesOnlyWhereItBelongs() async throws {
+        let d = Desk(); d.account.binding = try AccountBinding(apps: [], sites: ["good.example"])
+        for page in [nil, "https://evil.example", "http://good.example"] {
+            d.info.page = page
+            for f in ["password", "login", "totp"] { #expect(await code { _ = try await d.type("ab", field: f) } == .wrongPlace) }
+        }
+        #expect(d.steps.isEmpty)
+        d.info.page = "https://good.example"; #expect(try await d.type("ab").outcome == .typed)
+        d.info.app = terminal; d.info.secureOwner = terminal; #expect(await code { _ = try await d.type("ab") } == .wrongPlace)
+    }
+
+    /// The question may have been open for two minutes, and a page can change in that time.
+    @Test func aYesHoldsOnlyWhereItWasGiven() async throws {
+        let d = Desk(); d.info.page = "https://good.example"; d.allowed = AccountPlace(d.info)
+        #expect(try await d.type("ab").outcome == .typed)
+        d.steps = []; d.info.page = "https://evil.example"; #expect(await code { _ = try await d.type("ab") } == .wrongPlace)
+        d.info.page = "https://good.example"; d.info.app?.pid = 99; #expect(await code { _ = try await d.type("ab") } == .wrongPlace, "another program with the same name")
+        // Another password field on the same page, and two pages of which nobody knows anything.
+        d.info.app = safari; d.info.token = "other"; #expect(await code { _ = try await d.type("ab") } == .wrongPlace)
+        d.info.page = nil; d.allowed = AccountPlace(d.info); d.info.token = "next"; #expect(await code { _ = try await d.type("ab") } == .wrongPlace)
+        #expect(!AccountPlace().isSame(AccountPlace()))
+        d.info.token = "a"; d.info.field = field("TextField"); #expect(await code { _ = try await d.type("ab") } == .notSecureField)
+        #expect(d.steps.isEmpty)
+    }
+
+    /// Secure input that comes a moment later is another focus, so the look waits for it, for a login too.
+    @Test func aLoginInAPasswordFieldIsLookedAtWhenItIsReady() async throws {
+        let d = Desk(); d.secureAfter = 3
+        let typer = CredentialTyper(focus: { try d.focus($0, $1) }, press: { d.steps += $0 })
+        #expect(try await typer.ready(.init(account: "acc", field: "login"), Credential(), pause: false).token == "a")
+    }
+
+    /// What ViyVM types itself, as for a permission: the field is looked at before the question, and is the one that is typed into.
+    @Test func anOwnJobAsksAboutTheFieldItTypesInto() async throws {
+        var c = Credential(), said: [String] = []; let place = AccountPlace(app: safari, field: "x")
+        func run() async throws -> AccountPlace? { try await CredentialMethods.agreed(c, look: { said.append("look"); return place }, ask: { #expect($0 == place); said.append("ask") }) { said.append("type"); return $0 } }
+        #expect(try await run() == nil && said == ["type"])
+        c.confirm = true; said = []; #expect(try await run() == place && said == ["look", "ask", "type"])
+        said = []; await #expect(throws: ViyError.self) { _ = try await CredentialMethods.agreed(c, look: { place }, ask: { _ in throw ViyError(.userRefused, "no") }) { _ in said.append("type") } }
+        #expect(said.isEmpty)
+    }
+
+    /// A code in a field of its own does not need the same permission as the password.
+    @Test func aCodeDoesNotOpenThePassword() async throws {
+        let d = Desk(); d.info.field = field("TextField"); d.info.secureInput = false; d.account.visibleFields = ["code"]
+        #expect(try await d.type("ab", field: "code").outcome == .typed); #expect(try await d.type("ab", field: "totp").outcome == .typed)
+        d.steps = []; #expect(await code { _ = try await d.type("ab") } == .notSecureField); #expect(d.steps.isEmpty)
+    }
+
+    @Test func lookingPressesNothing() async throws {
+        let d = Desk(); d.info.page = "https://good.example"
+        let typer = CredentialTyper(focus: { try d.focus($0, $1) }, press: { d.steps += $0 }), f = try await typer.ready(.init(account: "acc", field: "password"), Credential(), pause: false)
+        #expect(AccountPlace(f).key == "com.apple.Safari / https://good.example" && d.steps.isEmpty && AccountPlace(f).lines == ["into: the password field \"F\"", "application: Safari (com.apple.Safari)", "page from: https://good.example"])
+    }
+
+    /// The field is looked at first: macOS may choose another layout for it.
     @Test(arguments: ["κωδικός", "a\tb", "a\nb", "aé"]) func whatTheKeyboardLacksIsNotStarted(_ text: String) async {
         let d = Desk()
         do { _ = try await d.type(text); Issue.record("typed") } catch {
             let e = error as? ViyError
-            #expect(e?.code == .unmappedCharacter && d.asked == 0 && d.steps.isEmpty)
+            #expect(e?.code == .unmappedCharacter && d.steps.isEmpty)
             #expect(!"\(e!)".contains("κ") && !"\(e!)".contains("é"))
         }
     }
@@ -143,6 +226,33 @@ private func field(_ role: String, editable: Bool = true, secure: Bool = false) 
         #expect(never.steps.isEmpty)
     }
 
+    /// Safari of macOS 13.6 had the focus in the field, but no secure input until it was left and entered again.
+    @Test func aFieldWithoutSecureInputIsEnteredAgain() async throws {
+        func type(_ helps: Bool, ref: String? = "e1", secure: Bool = true) async -> (code: ViyError.Code?, entered: [String], codes: [UInt16]) {
+            let d = Desk(); d.secureAfter = .max; d.info.field?.secure = secure
+            var entered: [String] = []
+            var typer = CredentialTyper(focus: { try d.focus($0, $1) }, press: { d.steps += $0 }, enter: { entered.append($0); if helps { d.secureAfter = 0 } })
+            typer.patience = .milliseconds(120)
+            let c = await code { _ = try await typer.type(Secret("ab"), .init(account: "acc", field: "password", ref: ref), Credential()) }
+            return (c, entered, d.codes)
+        }
+        // 48 is Tab.
+        #expect(await type(true) == (nil, ["e1"], [48, 0, 0, 11]))
+        #expect(await type(false) == (.notSecureField, ["e1"], [48]))
+        // Nobody named a field, or it is an ordinary one.
+        #expect(await type(true, ref: nil) == (.notSecureField, [], []))
+        #expect(await type(true, secure: false) == (.notSecureField, [], []))
+        // Before the owner is asked no key is pressed, and a place where the account may not go never gets one.
+        let d = Desk(); d.secureAfter = .max
+        var typer = CredentialTyper(focus: { try d.focus($0, $1) }, press: { d.steps += $0 }, enter: { _ in Issue.record("entered") })
+        typer.patience = .milliseconds(120)
+        let r = TypeCredentialRequest(account: "acc", field: "password", ref: "e1")
+        #expect(try await typer.ready(r, Credential(), pause: false).onRef == true)
+        var bound = Credential(); bound.binding = try AccountBinding(apps: ["com.apple.Terminal"], sites: [])
+        for pause in [false, true] { #expect(await code { _ = try await typer.ready(r, bound, pause: pause) } == .wrongPlace) }
+        #expect(d.steps.isEmpty)
+    }
+
     @Test func theLoginScreenGetsAMomentAndIsAskedAgain() async throws {
         let d = Desk(); d.info = FocusInfo(accessibility: false, loginScreen: true, app: lock, secureOwner: lock, token: "a")
         let began = ContinuousClock.now
@@ -151,7 +261,7 @@ private func field(_ role: String, editable: Bool = true, secure: Bool = false) 
     }
 
     @Test func withoutACheckNobodyIsAskedForTheFocus() async throws {
-        let d = Desk(), typer = CredentialTyper(focus: { try d.focus($0) }, press: { d.steps += $0 })
+        let d = Desk(), typer = CredentialTyper(focus: { try d.focus($0, $1) }, press: { d.steps += $0 })
         let r = try await typer.typeUnchecked(Secret("aB"), .init(account: "acc", field: "password", submit: true))
         #expect(r == .init(outcome: .typed, secure: false, submitted: true, checked: false))
         #expect(d.asked == 0 && d.codes == [0, 0, 11, 36])

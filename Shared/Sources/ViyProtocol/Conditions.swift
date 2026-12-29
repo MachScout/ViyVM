@@ -1,15 +1,20 @@
 import Foundation
 
-extension Capability { public static let conditions = Capability(rawValue: "conditions.v1") }
+extension Capability {
+    public static let conditions = Capability(rawValue: "conditions.v1")
+    /// They know `textCorrections` too.
+    public static let textCorrections = Capability(rawValue: "conditions.corrections.v1")
+}
 
 /// What an application finds around it. The names are those of the fields in `ConditionChange` and `ConditionState`.
 public enum ConditionName: String, Codable, Sendable, CaseIterable {
-    case language, region, timeZone, time, freeSpace, appearance, accent, moreContrast, lessMotion, lessTransparency, textSize
+    case language, region, timeZone, time, freeSpace, appearance, accent, textCorrections, moreContrast, lessMotion, lessTransparency, textSize
 
     public var words: String {
         switch self {
         case .timeZone: "time zone"
         case .freeSpace: "free space"
+        case .textCorrections: "text corrections"
         case .moreContrast: "more contrast"
         case .lessMotion: "less motion"
         case .lessTransparency: "less transparency"
@@ -92,15 +97,17 @@ public struct ConditionChange: Codable, Hashable, Sendable {
     public var freeSpace: ByteSize?
     public var appearance: Appearance?
     public var accent: AccentColor?
+    /// Whether macOS corrects what is typed: capital letters, spelling, a period for two spaces, typographic quotes and dashes, and words that it proposes.
+    public var textCorrections: Bool?
     public var moreContrast, lessMotion, lessTransparency: Bool?
     public var textSize: TextSize?
     /// Restarts macOS when parts of it still have another language or region.
     public var restart: Bool?
 
     public init(reset: Bool? = nil, language: String? = nil, region: String? = nil, timeZone: String? = nil, time: String? = nil, freeSpace: ByteSize? = nil, appearance: Appearance? = nil,
-                accent: AccentColor? = nil, moreContrast: Bool? = nil, lessMotion: Bool? = nil, lessTransparency: Bool? = nil, textSize: TextSize? = nil, restart: Bool? = nil) {
+                accent: AccentColor? = nil, textCorrections: Bool? = nil, moreContrast: Bool? = nil, lessMotion: Bool? = nil, lessTransparency: Bool? = nil, textSize: TextSize? = nil, restart: Bool? = nil) {
         self.reset = reset; self.language = language; self.region = region; self.timeZone = timeZone; self.time = time; self.freeSpace = freeSpace; self.appearance = appearance
-        self.accent = accent; self.moreContrast = moreContrast; self.lessMotion = lessMotion; self.lessTransparency = lessTransparency; self.textSize = textSize; self.restart = restart
+        self.accent = accent; self.textCorrections = textCorrections; self.moreContrast = moreContrast; self.lessMotion = lessMotion; self.lessTransparency = lessTransparency; self.textSize = textSize; self.restart = restart
     }
 
     /// Seconds a client has to wait for the answer.
@@ -121,7 +128,7 @@ public struct ConditionChange: Codable, Hashable, Sendable {
     /// The same for the same change, in whatever order it was put together.
     public var summary: String {
         let all: [(ConditionName, String?)] = [
-            (.language, language), (.region, region), (.timeZone, timeZone), (.time, time), (.freeSpace, freeSpace.map { "\($0.bytes)" }), (.appearance, appearance?.rawValue), (.accent, accent?.rawValue),
+            (.language, language), (.region, region), (.timeZone, timeZone), (.time, time), (.freeSpace, freeSpace.map { "\($0.bytes)" }), (.appearance, appearance?.rawValue), (.accent, accent?.rawValue), (.textCorrections, textCorrections.map { "\($0)" }),
             (.moreContrast, moreContrast.map { "\($0)" }), (.lessMotion, lessMotion.map { "\($0)" }), (.lessTransparency, lessTransparency.map { "\($0)" }), (.textSize, textSize?.rawValue)]
         return ((reset == true ? ["reset"] : []) + all.compactMap { n, v in v.map { "\(n.rawValue)=\($0)" } } + (restart == true ? ["restart"] : [])).joined(separator: " ")
     }
@@ -129,7 +136,7 @@ public struct ConditionChange: Codable, Hashable, Sendable {
     /// Both together; where they differ the other one counts.
     public func merging(_ o: ConditionChange) -> ConditionChange {
         ConditionChange(reset: o.reset ?? reset, language: o.language ?? language, region: o.region ?? region, timeZone: o.timeZone ?? timeZone, time: o.time ?? time, freeSpace: o.freeSpace ?? freeSpace,
-                        appearance: o.appearance ?? appearance, accent: o.accent ?? accent, moreContrast: o.moreContrast ?? moreContrast, lessMotion: o.lessMotion ?? lessMotion,
+                        appearance: o.appearance ?? appearance, accent: o.accent ?? accent, textCorrections: o.textCorrections ?? textCorrections, moreContrast: o.moreContrast ?? moreContrast, lessMotion: o.lessMotion ?? lessMotion,
                         lessTransparency: o.lessTransparency ?? lessTransparency, textSize: o.textSize ?? textSize, restart: o.restart ?? restart)
     }
 }
@@ -270,6 +277,8 @@ public struct ConditionState: Codable, Equatable, Sendable {
     /// Reserved to make the free space small.
     public var heldSpace: ByteSize?
     public var appearance: String?, accent: String?
+    /// `on`, `off`, or `partly` when only some of them are switched off.
+    public var textCorrections: String?
     public var moreContrast, lessMotion, lessTransparency: Bool?
     public var textSize: String?
     /// Those that a reset takes back.
@@ -338,7 +347,7 @@ extension ConditionState {
         var clock = time.map { $0 + (ahead.map { ", \(Self.span($0))" } ?? ", right") }
         if let c = clock, let networkTime { clock = c + (networkTime ? ", set by the network" : ", not set by the network") }
         let space = freeSpace.map { f in f.text + (diskSize.map { " of \($0.text)" } ?? "") + (heldSpace.map { ", \($0.text) held" } ?? "") }
-        let all = [line(.language, language), line(.region, region), line(.timeZone, timeZone), line(.time, clock), line(.freeSpace, space), line(.appearance, appearance), line(.accent, accent),
+        let all = [line(.language, language), line(.region, region), line(.timeZone, timeZone), line(.time, clock), line(.freeSpace, space), line(.appearance, appearance), line(.accent, accent), line(.textCorrections, textCorrections),
                    line(.moreContrast, onOff(moreContrast)), line(.lessMotion, onOff(lessMotion)), line(.lessTransparency, onOff(lessTransparency)), line(.textSize, textSize)]
         return all.compactMap { $0 } + (restartPending == true ? ["Finder, the menu bar and other parts of macOS keep an older language or region until a restart"] : [])
     }

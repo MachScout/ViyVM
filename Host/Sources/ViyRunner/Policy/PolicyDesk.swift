@@ -47,16 +47,32 @@ import ViyProtocol
         var r = r; r.params = .object(o); return r
     }
 
+    struct Passed: Sendable {
+        var still: Still = {}
+        /// Where an account may be typed now, if a person has decided that, now or before.
+        var place: AccountPlace?
+    }
+
     /// Returns when the request may be done, or throws why not. `details` is what a person reads, cleaned of secrets.
-    func pass(_ r: Request, client: String, details: JSONValue? = nil) async throws -> Still {
-        guard Asker.isJudged(client) else { return {} }
+    /// `clean` takes values out of what the guest says; a page can name its field after a login that it was given.
+    /// `look` tells where an account would go, and throws when it could not be typed there anyway: nobody is asked in vain.
+    @discardableResult
+    func pass(_ r: Request, client: String, details: JSONValue? = nil, look: (() async throws -> AccountPlace)? = nil, clean: @escaping (String) -> String = { $0 }) async throws -> Passed {
+        guard Asker.isJudged(client) else { return Passed() }
         if r.method.hasPrefix("debug.") { throw PolicyErrors.denied(.system, vm: vm, r.method) }
         let needs = Sorting.needs(r.method, r.params)
-        guard !needs.isEmpty else { return {} }
-        let text = Question.details(r.method, details ?? r.params)
-        var places: [(String, HostPath)] = []
-        for n in needs { if let p = try await pass(named(n), r.method, text, client), let f = n.file { places.append((f.path, p)) } }
-        return { [places] in for (path, place) in places { guard try HostPath(path) == place else { throw PolicyErrors.moved(path) } } }
+        guard !needs.isEmpty else { return Passed() }
+        var text = Question.details(r.method, details ?? r.params), places: [(String, HostPath)] = [], out = Passed()
+        for var n in needs.map(named) {
+            if n.place == .unknown, let look, case .ask = try judge(n).verdict {
+                let place = try await look()
+                out.place = place; text = ([text] + place.lines.map(clean)).joined(separator: "\n")
+                if let key = place.key { n.place = .at(key) }
+            }
+            if let p = try await pass(n, r.method, text, client), let f = n.file { places.append((f.path, p)) }
+        }
+        out.still = { [places] in for (path, place) in places { guard try HostPath(path) == place else { throw PolicyErrors.moved(path) } } }
+        return out
     }
 
     private func named(_ n: Need) -> Need { var n = n; n.accounts = n.accounts?.flatMap(names); return n }
@@ -93,7 +109,7 @@ import ViyProtocol
             let same = "\(grant.kind.rawValue) \(grant.what ?? "") \(text)"
             if refused.contains(same) { decided("no", by: "viy", n, client); throw PolicyErrors.notApproved(.refusedBefore, text) }
             // Stopping ends what "until it stops" would mean.
-            let q = Question(vm: vm, client: client, program: program(client), kind: n.kind, file: n.file, details: text, choices: n.kind == .power ? [.once, .always, .no] : [.once, .run, .always, .no], shown: true, patience: patience)
+            let q = Question(vm: vm, client: client, program: program(client), kind: n.kind, file: n.file, details: text, choices: n.kind == .power ? [.once, .always, .no] : n.place == .unknown ? [.once, .no] : [.once, .run, .always, .no], shown: true, patience: patience)
             guard let answer = try await ask(q, n, text, client) else { break }
             decided(answer.rawValue, by: "person", n, client)
             switch answer {
@@ -149,6 +165,7 @@ import ViyProtocol
         var p: [String: JSONValue] = ["rule": .string(n.kind.rawValue), "answer": .string(how), "for": .string(client)]
         if let f = n.file { p["path"] = .string(f.path) }
         if let a = n.accounts?.first { p["account"] = .string(a) }
+        if case .at(let place) = n.place { p["place"] = .string(place) }
         record(entry(who, "policy", .object(p)))
     }
     private func entry(_ who: String, _ action: String, _ params: JSONValue?) -> JournalEntry { JournalEntry(time: Date().timeIntervalSince1970, client: who, action: action, params: params) }

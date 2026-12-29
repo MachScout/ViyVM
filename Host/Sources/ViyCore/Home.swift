@@ -66,6 +66,7 @@ public struct Home: Sendable, Equatable {
         let url = try bundleURL(kind, name)
         guard Self.isBundle(url) else {
             if kind == .vms, let gone = away().first(where: { $0.names.contains(name) }) { throw Self.disconnected(name, gone.folder) }
+            if let e = unfinished(name) { throw e }
             throw ViyError(.vmNotFound, "No \(kind == .vms ? "VM" : "image") named \"\(name)\".", hint: "Run: viy list")
         }
         return try VMBundle(url: url)

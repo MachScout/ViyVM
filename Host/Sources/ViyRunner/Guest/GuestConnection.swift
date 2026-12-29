@@ -11,6 +11,8 @@ final class GuestConnection: @unchecked Sendable {
     private var waiting: [UInt64: CheckedContinuation<JSONValue, any Error>] = [:]
     private var nextID: UInt64 = 1
     private var closed = false
+    /// While the VM is paused it can't answer the pings, and for a while after that the last word from it is old.
+    private var paused = false, wentOn: ContinuousClock.Instant?
     // Writing may block on a guest that does not read; callers must not.
     private let writes = DispatchQueue(label: "com.machscout.viyvm.guest-tools.write")
 
@@ -47,12 +49,16 @@ final class GuestConnection: @unchecked Sendable {
                 socket.setReceiveTimeout(seconds: timeout)
                 let timer = DispatchSource.makeTimerSource(queue: c.writes)
                 timer.schedule(deadline: .now() + ping, repeating: ping)
-                timer.setEventHandler { try? socket.send(.ping) }
+                // Pings to a paused VM would fill what it has to read, and then hold up everything that is sent.
+                timer.setEventHandler { if !c.lock.withLock({ c.paused }) { try? socket.send(.ping) } }
                 timer.resume()
                 linked = true
                 on.opened(c); on.settled(true)
                 defer { timer.cancel(); c.end(); on.closed(c) }
-                while let message = try socket.receiveMessage() {
+                while true {
+                    let next: Message?
+                    do { next = try socket.receiveMessage() } catch let e as FrameSocket.Failure where e.timedOut && c.mayBeSilent(timeout) { continue }
+                    guard let message = next else { break }
                     switch message {
                     case .pong: break
                     case .event(let e): on.event(c, e)
@@ -64,10 +70,15 @@ final class GuestConnection: @unchecked Sendable {
         }
     }
 
+    /// The link holds over a pause of the VM. Nothing is sent meanwhile: it would be done after the pause, when nobody expects it any more.
+    func pause(_ on: Bool) { lock.withLock { paused = on; if !on { wentOn = .now } } }
+    private func mayBeSilent(_ timeout: Double) -> Bool { lock.withLock { paused || wentOn.map { $0.duration(to: .now) < .seconds(timeout) } ?? false } }
+
     func call(_ method: String, _ params: JSONValue = .object([:]), timeout: Double = 10) async throws -> JSONValue {
         try await withCheckedThrowingContinuation { continuation in
             lock.lock()
             if closed { lock.unlock(); return continuation.resume(throwing: Self.gone) }
+            if paused { lock.unlock(); return continuation.resume(throwing: Paused.refusal) }
             let id = nextID; nextID += 1
             waiting[id] = continuation
             lock.unlock()
@@ -79,6 +90,12 @@ final class GuestConnection: @unchecked Sendable {
                 take(id)?.resume(throwing: ViyError(.timeout, "The guest did not answer \(method) in \(Int(timeout.rounded(.up))) seconds.", hint: hello.role == .session ? Self.frozen : nil))
             }
         }
+    }
+
+    /// Whoever waits for an answer learns at once that the VM stands still.
+    func interrupt() {
+        lock.lock(); let left = waiting; waiting = [:]; lock.unlock()
+        left.values.forEach { $0.resume(throwing: Paused.interruption) }
     }
 
     func close() { socket.shutdown() }

@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 __tracebackhide__ = True
 
 #: In the order in which they are told.
-NAMES = ("language", "region", "timeZone", "time", "freeSpace", "appearance", "accent", "moreContrast", "lessMotion", "lessTransparency", "textSize")
+NAMES = ("language", "region", "timeZone", "time", "freeSpace", "appearance", "accent", "textCorrections", "moreContrast", "lessMotion", "lessTransparency", "textSize")
 APPEARANCES = ("light", "dark", "auto")
 ACCENTS = ("multicolor", "graphite", "red", "orange", "yellow", "green", "blue", "purple", "pink")
 TEXT_SIZES = ("small", "standard", "large", "huge")
@@ -115,6 +115,14 @@ class VMCondition:
         return cls((("accent", _one_of("accent color", color, ACCENTS)),))
 
     @classmethod
+    def text_corrections(cls, on: bool) -> "VMCondition":
+        """Whether macOS corrects what is typed: capital letters, spelling, quotes.
+
+        ``False`` keeps a text of ``type`` as it is, in applications that start from then on.
+        """
+        return cls((("textCorrections", on),))
+
+    @classmethod
     def more_contrast(cls, on: bool = True) -> "VMCondition":
         return cls((("moreContrast", on),))
 
@@ -170,6 +178,8 @@ class ConditionState:
     held_space: Optional[int] = None
     appearance: Optional[str] = None
     accent: Optional[str] = None
+    #: ``"on"``, ``"off"``, or ``"partly"`` when only some of them are switched off.
+    text_corrections: Optional[str] = None
     more_contrast: Optional[bool] = None
     less_motion: Optional[bool] = None
     less_transparency: Optional[bool] = None

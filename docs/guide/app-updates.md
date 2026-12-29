@@ -108,10 +108,10 @@ the VM itself, on `localhost`, so nothing on this Mac is open to the VM, and the
 
 ## When macOS asks
 
-macOS 14 to 26 ask on the screen of the VM whether `viy-guest-daemon` may read the data of an application in a sandbox, and all versions ask
+macOS 14 to 26 ask on the screen of the VM whether `ViyGuestTools` may read the data of an application in a sandbox, and all versions ask
 that about files of `keeping:` in Desktop, Documents and Downloads. This is about ViyVM and not about your application, so the library
 presses *Allow* there, and nowhere else. It takes about 6 seconds. Your own steps that read such files get the question too: answer it with
-`vm.dialog(containing: "viy-guest-daemon")`, or keep the files of a test in the home folder itself.
+`vm.dialog(containing: "ViyGuestTools")`, or keep the files of a test in the home folder itself.
 
 macOS does not ask about an application whose certificate is of the same team as that of the guest tools, nor about one without a
 certificate.
@@ -119,8 +119,8 @@ certificate.
 ## What it can't do
 
 - On macOS 27 nobody else gets into the data of an application in a sandbox, and macOS does not even ask. The update works all the same;
-  `changes()`, `expectDataKept()` and `keeping:` end with an error that says so. A person can let in `viy-guest-daemon`, the program of the
-  guest tools, in the VM: *System Settings › Privacy & Security › Files & Folders*. Best in the image that the tests start from.
+  `changes()`, `expectDataKept()` and `keeping:` end with an error that says so. `viy grant <vm> full_disk_access
+  guest-tools` lets the guest tools in. Best in the image that the tests start from.
 - Settings that an application keeps under another name than its identifier, for example for a group of applications.
 - Login items and background items are seen only by their processes.
 - The question of macOS at the first start of a downloaded application does not come: what is copied into the VM has no mark of the

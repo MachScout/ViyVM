@@ -12,9 +12,10 @@ import ViyProtocol
         subcommands: [Run.self, TestMachineCommand.self],
         // The help writes "MACHINE SUBCOMMANDS".
         groupedSubcommands: [
-            CommandGroup(name: "Machine", subcommands: [List.self, Create.self, Clone.self, Start.self, Stop.self, Save.self, Delete.self, SetCommand.self, Move.self, ImageCommand.self, UpdateCommand.self, Tools.self]),
-            CommandGroup(name: "Screen and event", subcommands: [State.self, Changes.self, Elements.self, Events.self, Wait.self, Screenshot.self, Record.self, Show.self, Hide.self]),
+            CommandGroup(name: "Machine", subcommands: [List.self, Create.self, Clone.self, Start.self, Pause.self, Resume.self, Stop.self, Save.self, Delete.self, SetCommand.self, Move.self, ImageCommand.self, UpdateCommand.self, Tools.self]),
+            CommandGroup(name: "Screen and event", subcommands: [State.self, IP.self, Changes.self, Elements.self, Events.self, Wait.self, Screenshot.self, Record.self, Show.self, Hide.self]),
             CommandGroup(name: "Input and system", subcommands: [Input.self, Act.self, Exec.self, Copy.self, CredentialsCommand.self, TypeCredential.self, Grant.self, ConditionsCommand.self, Net.self, SystemCommand.self]),
+            CommandGroup(name: "Xcode", subcommands: [DebugCommand.self]),
             CommandGroup(name: "Test", subcommands: [TestCommand.self, MakeTestCommand.self]),
             CommandGroup(name: "Agent", subcommands: [MCPCommand.self, PolicyCommand.self, JournalCommand.self, UsageCommand.self]),
             CommandGroup(name: "Setup", subcommands: [DoctorCommand.self, Config.self, MacsCommand.self, RegistryCommand.self]),
@@ -91,8 +92,16 @@ struct Common: ParsableArguments {
     }
 
     func done(_ text: String) { json ? Output.json(["ok": true]) : print(text) }
+    /// Before a wait that may be in vain. Not an error: a person may have installed them.
+    func tellAboutTools(_ vm: String) {
+        guard let b = try? home.open(.vms, vm), !b.meta.hasTools else { return }
+        FileHandle.standardError.write(Data("\(Home.unknownTools(vm))\nWaiting for them now, at most 4 minutes.\n".utf8))
+    }
     /// On standard error, so that a script which reads the answer is not disturbed.
-    func tellAboutAccount(_ vm: String) { if let t = AccountNote.text(vm, home) { FileHandle.standardError.write(Data((t + "\n").utf8)) } }
+    /// Not to a program: it would only fill its log. The note then waits for a person.
+    func accountNote(_ vm: String, _ once: (String, Home) -> String? = { AccountNote.once($0, $1) }) -> String? { json ? nil : once(vm, home) }
+    func tellAboutAccount(_ vm: String) { if let t = accountNote(vm) { tell(t) } }
+    func tell(_ note: String) { if !json { FileHandle.standardError.write(Data((note + "\n").utf8)) } }
 }
 
 struct List: ParsableCommand {
@@ -102,14 +111,19 @@ struct List: ParsableCommand {
     func run() throws {
         let home = common.home, rows = home.list() + home.builds().compactMap { b in
             // VMs into which macOS is being installed.
-            b.record.options.machine.map { VMSummary(name: b.name, kind: "vm", state: b.runs ? "installing" : "unfinished", folder: $0.folder?.path, error: b.runs ? nil : b.record.error) }
+            b.record.options.machine.map {
+                var s = VMSummary(name: b.name, kind: "vm", state: b.runs ? "installing" : "unfinished", folder: $0.folder?.path, error: b.runs ? nil : b.record.error)
+                s.stage = b.record.stage?.rawValue; s.progress = b.runs ? b.record.progress : nil
+                return s
+            }
         }
         if common.json { return Output.json(rows) }
         if rows.isEmpty { return print("Nothing in \(home.url.path)") }
         func pad(_ s: String, _ n: Int) -> String { s.padding(toLength: max(n, s.count + 2), withPad: " ", startingAt: 0) }
-        print(pad("NAME", 28) + pad("KIND", 8) + pad("STATE", 14) + pad("UDID", 28) + "FROM")
+        print(pad("NAME", 28) + pad("KIND", 8) + pad("STATE", 14) + pad("UDID", 28) + pad("TOOLS", 11) + "FROM")
         for r in rows {
-            print(pad(r.name, 28) + pad(r.kind, 8) + pad(r.state, 14) + pad(r.udid ?? "-", 28) + (r.origin ?? "-"))
+            print(pad(r.name, 28) + pad(r.kind, 8) + pad(r.state, 14) + pad(r.udid ?? "-", 28) + pad(r.tools?.rawValue ?? "-", 11) + (r.origin ?? "-"))
+            if let stage = r.stage.flatMap(BuildStage.init(rawValue:)) { print("    \(stage.title)" + (r.progress.map { ", \(Int($0 * 100))%" } ?? "")) }
             if let e = r.error { print("    \(e.message.split(separator: "\n").first ?? "")") }
         }
     }
@@ -123,8 +137,8 @@ struct Clone: ParsableCommand {
         together. macOS then reports one serial number and one Hardware UUID for all of them, so MDM and license \
         services see one Mac. Clones of a new model get a new ECID.
 
-        The copy of a saved VM goes on from the same moment. It keeps the ECID and the network address, so it can't run \
-        together with the original.
+        The copy of a saved VM goes on from the same moment. It keeps the ECID and the network address, so of the original \
+        and all such copies only one can run at a time. With --no-state the copy boots and runs beside the others.
         """)
     @Argument(help: "Image or VM to copy.") var source: String
     @Argument(help: "Name of the new VM.") var name: String
@@ -146,6 +160,7 @@ struct Clone: ParsableCommand {
         let identity: IdentityChoice = if let ecid { .ecid(try MachineIdentity.parseECID(ecid)) } else if newIdentity { .new } else if keepIdentity { .keep } else { .automatic }
         try common.home.clone(source, to: name, identity: identity, fullCopy: fullCopy, state: !noState, in: folder.map { URL(fileURLWithPath: $0) }, progress: percent("Copying"))
         common.done("Created \(name)"); common.tellAboutAccount(name)
+        if let twin = common.home.runningTwin(name) { FileHandle.standardError.write(Data("\"\(twin)\" is running from the same saved state, so \(name) can go on only when that one is off. To run both: viy start \(name) --fresh, which boots.\n".utf8)) }
     }
 }
 
@@ -166,20 +181,53 @@ struct Move: ParsableCommand {
 }
 
 struct Start: ParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "Start a VM in the background. A saved one goes on from where it was.")
+    static let configuration = CommandConfiguration(
+        abstract: "Start a VM in the background. A saved one goes on from where it was.",
+        discussion: """
+        --share <name>:<folder> gives the VM a folder of this Mac for this run only. It is there in /Volumes/My Shared Files/<name>, for reading \
+        unless :rw is added. Neither the settings of the VM nor the list of viy config shares change. Everything after the first colon is the \
+        folder, so it may have colons itself; put a / after one whose name ends in :rw. A saved state can't go on with it, and the VM can't be \
+        saved while it has it.
+          viy start vm --wait --share src:~/Projects/app --share out:/tmp/results:rw
+        """)
     @Argument var vm: String
-    @Flag(help: "Wait until the user's session and the guest tools are ready.") var wait = false
+    @Flag(help: "Wait until the user's session and the guest tools are ready; with --recovery until its screen is there.") var wait = false
     @Flag(help: "Show the VM's window, for watching or, with its switch, for control.") var window = false
     @Option(name: .customLong("disk"), help: "Raw disk image to attach read-only; may be repeated.") var disks: [String] = []
-    @Flag(help: "Forget the saved state and boot, as after a power cut.") var fresh = false
+    @Flag(help: "Forget the saved state and boot, as after a power cut. Beside another copy of the same saved VM it gets a network address of its own, and a new ECID where the hardware model needs one.") var fresh = false
     @Flag(help: "Take its network under control, for the commands of: viy net") var net = false
+    @Option(help: "Folder of this Mac for this run only: <name>:<folder>, or <name>:<folder>:rw for writing too. May be repeated.") var share: [String] = []
+    @Flag(help: "Start macOS Recovery instead of macOS. There are no guest tools in it: use screenshots, coordinates and waits for a text. The next start is a usual one.") var recovery = false
     @Option(help: "JSON file with user and password: the account a freshly installed macOS 27 creates at its first start.") var firstBootAccount: String?
     @OptionGroup var common: Common
+    func validate() throws {
+        if recovery, firstBootAccount != nil { throw ValidationError("Use either --recovery or --first-boot-account.") }
+    }
     func run() throws {
         guard let me = Bundle.main.executableURL else { throw ViyError(.internalError, "Can't find the viy program.") }
-        try common.home.start(vm, executable: me.resolvingSymlinksInPath(), readOnlyDisks: disks.map { URL(fileURLWithPath: $0) }, firstBoot: firstBootAccount.map { .file(URL(fileURLWithPath: $0)) }, showWindow: window, fresh: fresh, network: net, waitForGuest: wait)
-        common.done("Started \(vm)"); common.tellAboutAccount(vm)
+        let shares = try share.map(SharedFolder.init(forRun:))
+        // Told before a process is made for it. That one looks again.
+        try common.home.check(forRun: shares, besides: common.home.open(.vms, vm).meta.extras?.shares ?? [])
+        if wait, !recovery { common.tellAboutTools(vm) }
+        try common.home.start(vm, executable: me.resolvingSymlinksInPath(), readOnlyDisks: disks.map { URL(fileURLWithPath: $0) }, firstBoot: firstBootAccount.map { .file(URL(fileURLWithPath: $0)) }, showWindow: window, fresh: fresh, network: net, shares: shares, recovery: recovery, waitForGuest: wait)
+        common.done(recovery ? "Started \(vm) into macOS Recovery" : "Started \(vm)"); common.tellAboutAccount(vm)
     }
+}
+
+struct Pause: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Hold a running VM where it is.",
+        discussion: "It keeps its memory on this Mac and its place among the two VMs that may run, and goes on in a moment with: viy resume. To free both, use viy save.")
+    @Argument var vm: String
+    @OptionGroup var common: Common
+    func run() throws { try common.home.pause(vm); common.done("Paused \(vm)") }
+}
+
+struct Resume: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Let a paused VM go on, and put its clock right.", discussion: "A saved VM is off; it goes on with: viy start")
+    @Argument var vm: String
+    @OptionGroup var common: Common
+    func run() throws { try common.home.pause(vm, false); common.done("Resumed \(vm)") }
 }
 
 struct Stop: ParsableCommand {
@@ -203,7 +251,12 @@ struct Delete: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Delete a stopped VM for good. Images are not touched.")
     @Argument var vm: String
     @OptionGroup var common: Common
-    func run() throws { try common.home.deleteVM(vm); common.done("Deleted \(vm)") }
+    func run() throws {
+        // A damaged VM can be deleted too; then nobody knows its account.
+        let home = common.home, names = (try? home.open(.vms, vm).meta).map { MacAccount.names(vm: vm, $0) } ?? []
+        try home.deleteVM(vm); common.done("Deleted \(vm)")
+        if let t = AccountUse.afterDeleting(vm, names: names, home) { common.tell(t) }
+    }
 }
 
 struct State: ParsableCommand {
@@ -219,9 +272,32 @@ struct State: ParsableCommand {
             if common.json { return Output.json(VMSummary(name: vm, kind: "vm", state: state.rawValue, error: error)) }
             return print(state.rawValue + (error.map { "\n\($0.message)" } ?? ""))
         }
-        let status: VMStatus = try VMClient(home: home, vm: vm).call("vm.state", ["all": all]).result.decode()
+        let status: VMStatus = try VMClient(home: home, vm: vm).call("vm.state", ["all": all, "address": true]).result.decode()
         if common.json { return Output.json(status) }
         status.lines.forEach { print($0) }
+    }
+}
+
+struct IP: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Show the IP address of a running VM.",
+        discussion: """
+        Prints only the IPv4 address. When nobody can tell it for certain, that is the error address_unknown, never an old address.
+          viy start vm && ssh me@$(viy ip vm --wait 60)
+        The guest tools know it. While they don't answer, or in a VM without them, it is the address that this Mac has given the VM since its \
+        start; a line on standard error says so, and with --json source is "leases" instead of "guest_tools".
+        The address is in the network of the VMs on one Mac. Other computers don't reach it, also not with --mac.
+        """)
+    @Argument var vm: String
+    @Option(help: "Wait up to this many seconds until there is an address; at most 600.") var wait: Double = 0
+    @OptionGroup var common: Common
+    func run() throws {
+        let request = AddressRequest(wait: wait)
+        try request.check()
+        let a: VMAddress = try VMClient(home: common.home, vm: vm).call("vm.ip", request, timeout: wait + 15).result.decode()
+        if common.json { return Output.json(a) }
+        print(a.ip)
+        if a.source == .leases { FileHandle.standardError.write(Data("viy: this Mac gave the VM this address; the guest tools don't answer.\n".utf8)) }
     }
 }
 
@@ -314,7 +390,8 @@ struct Input: ParsableCommand {
         click, double, right and move with an element wait up to 5 seconds until it is there, enabled, at rest and not covered, \
         so they need no pause before them. If several fit, none is clicked and the answer lists them. This needs Accessibility in the VM.
 
-        type presses the keys of an American keyboard; paste enters any text at once and gives the clipboard of the VM back what \
+        type presses the keys of the keyboard layout that is active in the VM, or of the US one when its guest tools can't tell. \
+        macOS may correct what is typed, such as the first letter: viy conditions <vm> --no-text-corrections. paste enters any text at once and gives the clipboard of the VM back what \
         it held. choose-file gives a path in the VM to the open or save panel on the screen.
 
         Several actions go into one --actions. "wait" there takes a condition as "for", like viy wait --conditions:
@@ -538,9 +615,13 @@ struct Run: ParsableCommand {
     @Flag var window = false
     @Flag var fresh = false
     @Flag var net = false
+    @Option var share: [String] = []
+    @Flag var recovery = false
     func run() throws {
         let home = Home.current()
-        let options = StartOptions(readOnlyDisks: disks.map { URL(fileURLWithPath: $0) }, firstBootAccount: try firstBootAccount.map { try FirstBootAccount(file: URL(fileURLWithPath: $0)) }, showWindow: window, fresh: fresh, network: net)
+        let options = StartOptions(readOnlyDisks: disks.map { URL(fileURLWithPath: $0) }, firstBootAccount: try firstBootAccount.map { try FirstBootAccount(file: URL(fileURLWithPath: $0)) }, showWindow: window, fresh: fresh, network: net,
+                                   // As they were checked: a link that has come since then is refused, not followed.
+                                   shares: try share.map(SharedFolder.parse), recovery: recovery)
         try MainActor.assumeIsolated { try Runner.run(vm, home: home, options: options) }
     }
 }

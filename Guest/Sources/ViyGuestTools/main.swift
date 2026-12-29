@@ -22,7 +22,7 @@ let ask = SessionAsk()
 let link = HostLink(
     hello: {
         let os = ProcessInfo.processInfo.systemVersion
-        var capabilities: [Capability] = [.windows, .events, .pasteboard, .drawing, .dialed]
+        var capabilities: [Capability] = [.windows, .events, .pasteboard, .drawing, .keyboard, .dialed]
         if AXIsProcessTrusted() { capabilities += [.accessibility, .identifiers] }
         return Hello(role: .session, version: guestToolsVersion, os: os.version, build: os.build, user: NSUserName(), naturalScrolling: naturalScrolling, capabilities: capabilities)
     },
@@ -37,6 +37,11 @@ let link = HostLink(
         "pointer.get": { _ in
             guard let p = CGEvent(source: nil)?.location else { throw ViyError(.internalError, "macOS does not tell where the pointer is.") }
             return try JSONValue(encoding: PointerPlace(x: p.x, y: p.y))
+        },
+        "keyboard.get": { p in
+            let r: KeyboardRequest = try p.decode()
+            // macOS lets only the main thread ask for it, and ends other ones.
+            return try JSONValue(encoding: DispatchQueue.main.sync { try MainActor.assumeIsolated { try Keyboard.get(r) } })
         },
         "screen.draw": { _ in try JSONValue(encoding: Drawing.draw()) },
         // Puts ViyGuestTools on the list in System Settings and shows the system's dialog; the user turns it on.

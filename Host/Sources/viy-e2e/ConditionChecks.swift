@@ -106,7 +106,7 @@ extension LiveVM {
         try input(.key("ctrl+cmd+f"), .wait(ms: 2500))
         let light = try brightness()
 
-        let all = ConditionChange(appearance: .dark, accent: .pink, moreContrast: true, lessMotion: true, lessTransparency: true, textSize: .large)
+        let all = ConditionChange(appearance: .dark, accent: .pink, textCorrections: false, moreContrast: true, lessMotion: true, lessTransparency: true, textSize: .large)
         let r = try set(all, strict: false), old = try sh("sw_vers -productVersion").output.hasPrefix("13.")
         // It has to be told on macOS 13, and is all right there.
         let missing = "text size: FAILED, macOS 13 has no such setting", failed = r.failed.map(\.line)
@@ -127,6 +127,7 @@ extension LiveVM {
         }
         try reads(.appearance, "defaults read -g AppleInterfaceStyle", "Dark")
         try reads(.accent, "defaults read -g AppleAccentColor", "6")
+        try reads(.textCorrections, "defaults read -g NSAutomaticCapitalizationEnabled", "0")
         try reads(.moreContrast, "defaults read com.apple.universalaccess increaseContrast", "1")
         try reads(.lessMotion, "defaults read com.apple.universalaccess reduceMotion", "1")
         try reads(.lessTransparency, "defaults read com.apple.universalaccess reduceTransparency", "1")

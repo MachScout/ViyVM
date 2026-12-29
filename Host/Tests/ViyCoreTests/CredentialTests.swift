@@ -77,6 +77,42 @@ import ViyProtocol
         #expect(try CredentialEdit(json: Data(#"{"allowUnchecked":true}"#.utf8)).apply(to: store, "a").allowUnchecked == true && store.read("a")?.allowVisible == false)
     }
 
+    @Test func whereItMayGoIsKeptToo() throws {
+        var c = Credential(fields: ["x": Secret("1"), "code": Secret("2")]); c.visibleFields = ["code"]; c.confirm = true; c.binding = try AccountBinding(apps: ["com.apple.Safari"], sites: ["login.example.com"])
+        #expect(try Credential(json: c.json()) == c && c.maySee("code") && !c.maySee("x"))
+        let s = KeychainCredentialStore.summary("a", ["code", "x"], KeychainCredentialStore.description(c))
+        #expect(s.visibleFields == ["code"] && s.confirm == true && s.places == ["com.apple.Safari", "https://login.example.com"] && s == CredentialSummary("a", c))
+        #expect(s.notes == ["code may go into visible fields", "only for com.apple.Safari, https://login.example.com", "you confirm each time"])
+        for bad in [#"{"x":"1",".only_sites":"a.example"}"#, #"{"x":"1",".only_sites":["//"]}"#, #"{"x":"1",".only_apps":["Safari"]}"#, #"{"x":"1",".confirm":"yes"}"#, #"{"x":"1","confirm":true}"#, #"{"x":"1","only_sites":["a.example"]}"#] {
+            #expect(error { _ = try Credential(json: JSONDecoder().decode(JSONValue.self, from: Data(bad.utf8))) }?.code == .badRequest, "\(bad): a rule that can't be read must not become none")
+        }
+    }
+
+    /// ViyVM 0.1.0 took these as names of fields.
+    @Test func fieldsNamedLikeARuleStayFields() throws {
+        let old: JSONValue = .object(["confirm": .string("4711"), "visible_fields": .string("a"), "only_apps": .string("b"), "only_sites": .string("c")])
+        var c = try Credential(json: old)
+        #expect(c.fields.count == 4 && c.fields["confirm"] == Secret("4711") && !c.confirm && c.binding.isEmpty)
+        c.confirm = true; c.visibleFields = ["confirm"]; #expect(try Credential(json: c.json()) == c)
+    }
+
+    /// An agent with a shell can run `viy credentials edit` too. Only what lets values go further needs the person.
+    @Test func onlyLooseningIsAsked() throws {
+        struct No: Error {}
+        var c = Credential(fields: ["x": Secret("1")]); c.binding = try AccountBinding(apps: ["com.apple.Terminal"], sites: ["a.example"])
+        let store = InMemoryCredentialStore(["a": c, "free": Credential(fields: ["x": Secret("1")]), "asked": { var d = Credential(fields: ["x": Secret("1")]); d.confirm = true; return d }()])
+        func asks(_ json: String, _ account: String = "a") throws -> Bool {
+            let copy = InMemoryCredentialStore([account: try store.find(account)])
+            do { try CredentialEdit(json: Data(json.utf8)).apply(to: copy, account) { throw No() }; return false } catch is No { #expect(try copy.find(account) == store.find(account)); return true }
+        }
+        for json in [#"{"allowVisible":true}"#, #"{"allowUnchecked":true}"#, #"{"visibleFields":["x"]}"#, #"{"apps":[],"sites":[]}"#, #"{"apps":["com.apple.Terminal","com.example.Other"]}"#, #"{"sites":["a.example","b.example"]}"#, #"{"sites":["*.a.example"],"rename":"b"}"#] {
+            #expect(try asks(json), "\(json)")
+        }
+        #expect(try asks(#"{"confirm":false}"#, "asked"))
+        for json in [#"{"set":{"x":"2"}}"#, #"{"confirm":true}"#, #"{"sites":[]}"#, #"{"allowVisible":false}"#] { #expect(try !asks(json), "\(json)") }
+        #expect(try !asks(#"{"apps":["com.apple.Terminal"],"confirm":true}"#, "free"))
+    }
+
     @Test func shownCodesLastWhileTheyAreLookedAt() throws {
         let c = Credential(fields: ["login": Secret("me"), "totp": Secret("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")]), t = Date(timeIntervalSince1970: 59)
         let s = try ShownCredential(c, account: "a", at: t)

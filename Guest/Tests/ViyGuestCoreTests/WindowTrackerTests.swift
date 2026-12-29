@@ -110,8 +110,12 @@ import ViyProtocol
         #expect(ConsoleSession.unseen(here, uid: 501, displayOff: true) != nil && ConsoleSession.unseen(locked, uid: 501, displayOff: false) != nil)
         #expect(ConsoleSession.unseen(here, uid: 502, displayOff: false) != nil && ConsoleSession.unseen(nil, uid: 501, displayOff: false) != nil)
     }
-    @Test func loginWindowIsNobody() {
+    @Test func loginWindowIsNobody() throws {
         #expect(ConsoleSession.parse([]) == nil)
+        // Nobody is one thing, and not being told another.
+        #expect(try ConsoleSession.told([]) == nil )
+        #expect(try ConsoleSession.told([["kCGSSessionOnConsoleKey": true, "kCGSSessionUserNameKey": "_windowserver", "kCGSSessionUserIDKey": 88, "kCGSessionLoginDoneKey": false]]) == nil)
+        for odd: Any? in [nil, "text", [["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true]]] { #expect(throws: ViyError.self) { try ConsoleSession.told(odd) } }
         #expect(ConsoleSession.parse([["kCGSSessionOnConsoleKey": true, "kCGSSessionUserNameKey": "_windowserver", "kCGSSessionUserIDKey": 88, "kCGSessionLoginDoneKey": false]]) == nil)
         #expect(ConsoleSession.parse([["kCGSSessionOnConsoleKey": false, "kCGSSessionUserNameKey": "x", "kCGSSessionUserIDKey": 501]]) == nil)
     }

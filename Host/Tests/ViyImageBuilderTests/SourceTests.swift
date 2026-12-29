@@ -152,6 +152,20 @@ private func code(_ body: () throws -> Void) -> ViyError.Code? { do { try body()
         #expect(store.read("macos:v") == mine)
     }
 
+    /// A build types the password by itself, so it can't keep to a place or wait for a person.
+    @Test func anAccountWithRulesIsNotUsedForABuild() throws {
+        let home = Home(url: try temporary()); defer { try? FileManager.default.removeItem(at: home.url) }
+        for change in [{ $0.confirm = true }, { $0.binding = try AccountBinding(apps: ["com.apple.Terminal"], sites: []) }] as [(inout Credential) throws -> Void] {
+            var c = Credential(fields: ["login": Secret("me"), "password": Secret("mine")]); try change(&c)
+            let e = #expect(throws: ViyError.self) { _ = try Builder(new: "v", options(), home: home, store: InMemoryCredentialStore(["macos:v": c])) }
+            #expect(e?.code == .badRequest && e?.message.contains("macos:v") == true && home.builds().isEmpty)
+        }
+        // Also when the rule came after the build had begun.
+        let store = InMemoryCredentialStore(); _ = try Builder(new: "v", options(), home: home, store: store)
+        var c = try #require(store.read("macos:v")); c.confirm = true; store.write("macos:v", c)
+        #expect(throws: ViyError.self) { try Builder(existing: "v", home: home, store: store).checkAccount() }
+    }
+
     @Test func aStageThatFailsIsKeptWithTheWayOn() throws {
         let home = Home(url: try temporary()); defer { try? FileManager.default.removeItem(at: home.url) }
         let file = home.url.appending(path: "no.ipsw"); try Data("not an ipsw".utf8).write(to: file)
@@ -258,6 +272,8 @@ private func code(_ body: () throws -> Void) -> ViyError.Code? { do { try body()
         #expect(home.installing(NewIdentity(ecid: 1), except: "x") == nil && home.installing(nil, except: "x") == nil)
         #expect(home.placesTaken(except: "x") == 2 && home.placesTaken(except: "a") == 1)
         a.release()
+        // A process that another test starts just now has the lock too until it has begun.
+        for _ in 0..<50 where home.installing(id, except: "x") != nil { usleep(10_000) }
         #expect(home.installing(id, except: "x") == nil && home.placesTaken(except: "x") == 1)
         b.release(); c.release()
     }

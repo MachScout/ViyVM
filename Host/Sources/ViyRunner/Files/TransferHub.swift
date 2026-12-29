@@ -44,6 +44,8 @@ import ViyProtocol
         let socket = try await withCheckedThrowingContinuation { waiting[token] = $0 }
         timer.cancel()
         socket.setReceiveTimeout(seconds: 120)
+        // The copy itself would only notice a pause after two minutes.
+        Task { do { _ = try await guest.value } catch let e as ViyError where e.code == .vmPaused { socket.shutdown() } catch {} }
         let result: T
         do { result = try await offMain { defer { socket.close() }; return try work(socket) } } catch {
             // The side that did not break the connection only knows that it broke.
@@ -61,10 +63,14 @@ enum FileMethods {
         guard r.hostPath.hasPrefix("/") else { throw ViyError(.badRequest, "Give the whole path on this Mac, not \"\(r.hostPath)\".") }
         let up = r.direction == .toVM, replace = r.replace ?? false, still = PolicyDesk.still
         if !up { try Transfer.check(r.hostPath, asked: r.vmPath, replace: replace) }
-        let sum = try await host.transfers.run(ask: { token in
-            try await host.guest.call(.root, "files.transfer", JSONValue(encoding: TransferRequest(token: token, receive: up, path: r.vmPath, replace: replace)), timeout: 6 * 3600)
-        }) { s in up ? try Transfer.send(r.hostPath, s, still: still) : try Transfer.receive(r.hostPath, asked: r.vmPath, replace: replace, s, still: still) }
-        return try JSONValue(encoding: sum)
+        var key = ""
+        let (result, question, ended) = await ConsentWatch(source: host).during({ try await host.transfers.run(ask: { token in
+            key = token
+            return try await host.guest.call(.root, "files.transfer", JSONValue(encoding: TransferRequest(token: token, receive: up, path: r.vmPath, replace: replace)), timeout: 6 * 3600)
+        }) { s in up ? try Transfer.send(r.hostPath, s, still: still) : try Transfer.receive(r.hostPath, asked: r.vmPath, replace: replace, s, still: still) } }, end: { await CommandMethods.end(key, host) })
+        // One that came to its end in spite of the question is a copy like any other.
+        if ended, case .failure = result, let question { throw ViyError(.consentNeeded, "macOS asks on the screen of the VM: \(question) The copy waited for the answer and was ended.", hint: ConsentWatch.hint) }
+        return try JSONValue(encoding: result.get())
     }
 
     private struct Update: Decodable { var path: String }

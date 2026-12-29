@@ -7,7 +7,7 @@ import ViyProtocol
 /// the VM over its forwarded socket.
 enum FarCommands {
     /// Whole commands that go there as they are. What is not here is refused, so that a new command does not quietly work on the wrong Mac.
-    static let there: Set = ["list", "clone", "move", "set", "start", "stop", "save", "delete", "state", "changes", "input", "elements", "act", "grant", "type-credential", "events", "wait",
+    static let there: Set = ["list", "clone", "move", "set", "start", "pause", "resume", "stop", "save", "delete", "state", "ip", "changes", "input", "elements", "act", "grant", "type-credential", "events", "wait",
                              "exec", "net", "tools", "show", "hide", "update", "system", "conditions", "doctor", "journal", "usage"]
     /// These are always about this Mac, also when VIY_MAC is set: the library of the tests in Python asks for the other Mac with
     /// `viy test-machine far`.
@@ -15,7 +15,7 @@ enum FarCommands {
     /// These need the window server or the Keychain.
     static func needsSession(_ command: any ParsableCommand) -> Bool { command is Start || command is MacsCommand.Accounts }
     /// These change nothing, so they end when the other Mac is gone. All others finish what they began.
-    static let looking: Set = ["list", "state", "changes", "elements", "events", "wait", "net", "journal", "usage"]
+    static let looking: Set = ["list", "state", "ip", "changes", "elements", "events", "wait", "net", "journal", "usage"]
 
     static func common(_ command: any ParsableCommand) -> Common? {
         Mirror(reflecting: command).children.lazy.compactMap { ($0.value as? OptionGroup<Common>)?.wrappedValue }.first
@@ -55,7 +55,7 @@ enum FarCommands {
     }
 
     static func hasFiles(_ command: any ParsableCommand) -> Bool {
-        command is Copy || command is Screenshot || command is Record.Begin || command is Record.End || command is Net.Capture.Begin || command is Net.Capture.End
+        command is Copy || command is DebugCommand.Run || command is DebugCommand.Wait || command is Screenshot || command is Record.Begin || command is Record.End || command is Net.Capture.Begin || command is Net.Capture.End
     }
 
     static func check(_ command: any ParsableCommand, _ verb: String, _ mac: Mac) throws {
@@ -64,6 +64,8 @@ enum FarCommands {
         case let c as Start:
             guard c.firstBootAccount == nil else { throw no("A password does not go to another Mac.", "Start it with --first-boot-account on \(mac.name) itself.") }
             guard c.disks.allSatisfy({ $0.hasPrefix("/") }) else { throw no("--disk needs the whole path of a file on \(mac.name).") }
+            // From ~ it is the home folder over there.
+            for s in try c.share.map(SharedFolder.parse) where !s.path.hasPrefix("/") && !s.path.hasPrefix("~") { throw no("--share needs the whole path of a folder on \(mac.name), not \"\(s.path)\".") }
         case let c as Tools.Update where c.package != nil: throw no("--package is a file of this Mac.", "Without it \(mac.name) takes the guest tools of its own ViyVM.")
         default:
             guard there.contains(verb) || hasFiles(command) else {

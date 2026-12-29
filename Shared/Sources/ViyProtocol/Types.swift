@@ -20,6 +20,8 @@ public enum VMState: String, Codable, Sendable {
     /// Off, with its memory in a file: the next start goes on from there.
     case saved
     case saving
+    /// It stands still in the memory of this Mac, and goes on when asked.
+    case paused
 
     /// No process has the VM.
     public var isOff: Bool { [.stopped, .saved, .failed].contains(self) }
@@ -37,6 +39,8 @@ public enum InputAction: Equatable, Sendable {
     case scroll(x: Double, y: Double, direction: Direction, amount: Int)
     case key(String)
     case type(String)
+    /// The same with a value of an account, `field` of it: nobody gets to read what was typed, neither in the journal nor in an error.
+    case secret(String, field: String)
     /// Through the guest's pasteboard, so any language and any length; what was on it comes back.
     case paste(String)
     /// Gives a path in the VM to the open or save panel on the screen, and confirms it. Waits up to `ms` for the panel.
@@ -94,7 +98,7 @@ public struct InputResult: Codable, Equatable, Sendable {
 }
 
 extension InputAction: Codable {
-    private enum Keys: String, CodingKey { case action, x, y, toX, toY, button, count, modifiers, direction, amount, keys, text, path, ms, element, condition = "for" }
+    private enum Keys: String, CodingKey { case action, x, y, toX, toY, button, count, modifiers, direction, amount, keys, text, secret, path, ms, element, condition = "for" }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -126,7 +130,9 @@ extension InputAction: Codable {
             self = .scroll(x: try d(.x), y: try d(.y), direction: try c.decode(Direction.self, forKey: .direction),
                            amount: try c.decodeIfPresent(Int.self, forKey: .amount) ?? 5)
         case "key": self = .key(try c.decode(String.self, forKey: .keys))
-        case "type": self = .type(try c.decode(String.self, forKey: .text))
+        case "type":
+            let text = try c.decode(String.self, forKey: .text)
+            self = try c.decodeIfPresent(String.self, forKey: .secret).map { .secret(text, field: $0) } ?? .type(text)
         case "paste": self = .paste(try c.decode(String.self, forKey: .text))
         case "choose_file": self = .chooseFile(path: try c.decode(String.self, forKey: .path), ms: ms)
         case "wait": self = try c.decodeIfPresent(WaitCondition.self, forKey: .condition).map { .waitFor($0, ms: ms) } ?? .wait(ms: c.decode(Int.self, forKey: .ms))
@@ -151,6 +157,7 @@ extension InputAction: Codable {
             try c.encode(direction, forKey: .direction); try c.encode(amount, forKey: .amount)
         case .key(let k): try c.encode("key", forKey: .action); try c.encode(k, forKey: .keys)
         case .type(let t): try c.encode("type", forKey: .action); try c.encode(t, forKey: .text)
+        case .secret(let t, let field): try c.encode("type", forKey: .action); try c.encode(t, forKey: .text); try c.encode(field, forKey: .secret)
         case .paste(let t): try c.encode("paste", forKey: .action); try c.encode(t, forKey: .text)
         case .chooseFile(let path, let ms): try c.encode("choose_file", forKey: .action); try c.encode(path, forKey: .path); try c.encodeIfPresent(ms, forKey: .ms)
         case .wait(let ms): try c.encode("wait", forKey: .action); try c.encode(ms, forKey: .ms)
@@ -161,6 +168,20 @@ extension InputAction: Codable {
             if !modifiers.isEmpty { try c.encode(modifiers, forKey: .modifiers) }
         case .moveTo(let e, let ms): try c.encode("move", forKey: .action); try c.encode(e, forKey: .element); try c.encodeIfPresent(ms, forKey: .ms)
         }
+    }
+}
+
+extension InputAction {
+    /// The parameters of `vm.input` as they may be told and written down: without what is typed as a secret, however short that is.
+    /// It looks at the JSON, so it also holds for actions that can't be read as such.
+    public static func told(_ params: JSONValue) -> JSONValue {
+        guard case .object(var o) = params, case .array(let actions)? = o["actions"] else { return params }
+        o["actions"] = .array(actions.map { a in
+            guard case .object(var fields) = a, let secret = fields["secret"] else { return a }
+            fields["text"] = .string("‹macos.\(secret.string ?? "secret")›")
+            return .object(fields)
+        })
+        return .object(o)
     }
 }
 
@@ -342,6 +363,12 @@ public struct GuestPart: Codable, Sendable {
     }
 }
 
+/// Answer of `session.get`: who is at the screen, as `viy-guest-daemon` sees it. Without a user nobody is logged in.
+public struct ScreenUser: Codable, Equatable, Sendable {
+    public var user: String?, locked: Bool?
+    public init(user: String? = nil, locked: Bool? = nil) { self.user = user; self.locked = locked }
+}
+
 public struct VMStatus: Codable, Sendable {
     public var name: String
     public var state: VMState
@@ -349,6 +376,8 @@ public struct VMStatus: Codable, Sendable {
     public var screenSource: String?
     /// The parts of the guest tools that are connected: `session`, `root`.
     public var guest: [String: GuestPart] = [:]
+    /// False when nobody is logged in, as at the login window; then there are no windows to tell of. Nil when nothing in the VM can tell.
+    public var loggedIn: Bool?
     public var accessibility: Bool?
     public var activeApp: AppInfo?
     /// Front to back. Only those of which something can be seen, unless all were asked for.
@@ -363,8 +392,13 @@ public struct VMStatus: Codable, Sendable {
     public var recording: RecordingInfo?
     /// Rules for the network; nil when the VM runs without network control.
     public var network: NetworkRules?
+    /// IPv4 address, and who says so. Only when it was asked for.
+    public var ip: String?
+    public var ipSource: VMAddress.Source?
     /// How far an update of macOS is that goes on there.
     public var updating: String?
+    /// It was started into macOS Recovery, where there are no guest tools.
+    public var recovery: Bool?
     /// The mouse doesn't reach macOS there, and perhaps the keyboard doesn't either.
     public var inputLost: Bool?
     /// The picture of the screen stands still while macOS there goes on: so many seconds have passed since the last new one. Nil when all
@@ -372,6 +406,9 @@ public struct VMStatus: Codable, Sendable {
     public var frozen: Double?
     /// Seconds since anybody but the person at the window did something in the VM.
     public var idle: Double?
+    /// Methods for commands that this runner knows, when they were asked for with `methods`. An older one writes a request that it does not
+    /// know into its journal as it is, so nobody may try with secrets.
+    public var methods: [String]?
     /// Fields that could not be read, with the error code.
     public var unavailable: [String: String] = [:]
     public init(name: String, state: VMState, display: Rect, screenSource: String?) {

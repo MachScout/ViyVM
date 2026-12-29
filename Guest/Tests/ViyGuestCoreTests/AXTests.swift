@@ -9,6 +9,7 @@ final class Fake: AXNode, @unchecked Sendable {
     var failure: AXFailure?, actionFailure: AXFailure?, valueReads = 0, performed: [String] = []
     var onAct: (Fake) -> Void = { _ in }
     var onRead: () -> Void = {}
+    var above: Fake?, address: String?
     init(_ role: String, _ title: String? = nil, value: JSONValue? = nil, actions: [String] = [], _ below: [Fake] = []) {
         f = AXFacts(role: role, title: title); text = value; names = actions; self.below = below
     }
@@ -20,6 +21,8 @@ final class Fake: AXNode, @unchecked Sendable {
     func canSetValue() throws -> Bool { settable }
     func actionNames() throws -> [String] { names }
     func children(_: AXFacts) throws -> [Fake] { below }
+    func related(_ a: String) throws -> Fake? { try check(); return a == "AXParent" ? above : nil }
+    func pageAddress() throws -> String? { try check(); return address }
     func label() throws -> String? { labelText }
     func perform(_ a: String) throws { performed.append(a); onAct(self); if let actionFailure { throw actionFailure } }
     func set(value: JSONValue) throws { if let actionFailure { throw actionFailure }; text = value; onAct(self) }

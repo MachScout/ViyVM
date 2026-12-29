@@ -62,10 +62,10 @@ public struct Question: Codable, Equatable, Identifiable, Sendable {
     /// Everything that a request asks for, not shortened as in the journal.
     public static func details(_ method: String, _ params: JSONValue) -> String {
         struct Input: Decodable { var actions: [InputAction] }
-        if let r: ExecRequest = ["vm.exec", "vm.exec_start", "vm.exec_root", "vm.exec_look"].contains(method) ? try? params.decode() : nil {
+        if let r: ExecRequest = ExecRequest.methods.contains(method) ? try? params.decode() : nil {
             if let id = r.id { return "end the command \(id)" }
             // With quotes, so that it can be seen where one argument ends.
-            return r.shell ?? (r.command ?? []).map { $0.isEmpty || $0.contains(where: { !$0.isLetter && !$0.isNumber && !"/._-=:,+@%".contains($0) }) ? ShellWord.quoted($0) : $0 }.joined(separator: " ")
+            return r.shell ?? (method == "vm.exec_secret" ? DebugRun.told(r.command) : r.command ?? []).map { $0.isEmpty || $0.contains(where: { !$0.isLetter && !$0.isNumber && !"/._-=:,+@%".contains($0) }) ? ShellWord.quoted($0) : $0 }.joined(separator: " ")
         }
         if method == "vm.input", let i: Input = try? params.decode() {
             return i.actions.map { a in switch a { case .type(let s): "type: \(s)"; case .paste(let s): "paste: \(s)"; default: a.words } }.joined(separator: "\n")

@@ -10,6 +10,9 @@ public struct CredentialEdit: Sendable, Equatable {
     public var rename: String?
     public var allowVisible: Bool?
     public var allowUnchecked: Bool?
+    public var confirm: Bool?
+    /// The whole new list; an empty one takes the rule away.
+    public var visibleFields, apps, sites: [String]?
     public init() {}
 
     /// Error messages name fields, never values.
@@ -22,10 +25,14 @@ public struct CredentialEdit: Sendable, Equatable {
             case ("new", .bool(let b)): new = b
             case ("allowVisible", .bool(let b)): allowVisible = b
             case ("allowUnchecked", .bool(let b)): allowUnchecked = b
+            case ("confirm", .bool(let b)): confirm = b
+            case ("visibleFields", .array(let a)) where a.allSatisfy({ $0.string != nil }): visibleFields = a.compactMap(\.string)
+            case ("apps", .array(let a)) where a.allSatisfy({ $0.string != nil }): apps = a.compactMap(\.string)
+            case ("sites", .array(let a)) where a.allSatisfy({ $0.string != nil }): sites = a.compactMap(\.string)
             case ("rename", .string(let s)): rename = s
             case ("remove", .array(let a)) where a.allSatisfy({ $0.string != nil }): remove = a.compactMap(\.string)
             case ("set", .object(let f)) where f.values.allSatisfy({ $0.string != nil }): set = f.compactMapValues { $0.string.map(Secret.init) }
-            default: throw ViyError(.badRequest, "\"\(k)\" is not known or has a wrong kind of value.", hint: "It can have: new, set, remove, rename, allowVisible, allowUnchecked.")
+            default: throw ViyError(.badRequest, "\"\(k)\" is not known or has a wrong kind of value.", hint: "It can have: new, set, remove, rename, allowVisible, visibleFields, allowUnchecked, apps, sites, confirm.")
             }
         }
     }
@@ -39,11 +46,13 @@ public struct CredentialEdit: Sendable, Equatable {
         if let rename { o["rename"] = .string(rename) }
         if let allowVisible { o["allowVisible"] = .bool(allowVisible) }
         if let allowUnchecked { o["allowUnchecked"] = .bool(allowUnchecked) }
+        if let confirm { o["confirm"] = .bool(confirm) }
+        for (k, l) in [("visibleFields", visibleFields), ("apps", apps), ("sites", sites)] { if let l { o[k] = .array(l.map { .string($0) }) } }
         return try JSONEncoder().encode(JSONValue.object(o))
     }
 
-    /// The fields of the account afterwards.
-    @discardableResult public func apply(to store: any CredentialStore, _ account: String) throws -> CredentialSummary {
+    /// The fields of the account afterwards. `loosen` is called when its values could go where they could not go before, and throws when nobody agrees.
+    @discardableResult public func apply(to store: any CredentialStore, _ account: String, loosen: () throws -> Void = {}) throws -> CredentialSummary {
         try Credential.check(account: account)
         let old = try store.read(account)
         if new, old != nil { throw ViyError(.badRequest, "There is already an account \"\(account)\".") }
@@ -59,11 +68,15 @@ public struct CredentialEdit: Sendable, Equatable {
         guard !c.fields.isEmpty else { throw ViyError(.badRequest, "The account would have no fields left.", hint: "Remove it with: viy credentials remove \(account)") }
         if let allowVisible { c.allowVisible = allowVisible }
         if let allowUnchecked { c.allowUnchecked = allowUnchecked }
+        if let confirm { c.confirm = confirm }
+        if let visibleFields { try visibleFields.forEach(Credential.check(field:)); c.visibleFields = Set(visibleFields) }
+        if apps != nil || sites != nil { c.binding = try AccountBinding(apps: apps ?? c.binding.apps, sites: sites ?? c.binding.sites) }
         let name = rename ?? account
         if name != account {
             try Credential.check(account: name)
             guard try store.read(name) == nil else { throw ViyError(.badRequest, "There is already an account \"\(name)\".") }
         }
+        if let old, c.isLooser(than: old) { try loosen() }
         try store.write(name, c)
         // The new one is written first: at worst both are there.
         if name != account, old != nil { try store.remove(account) }

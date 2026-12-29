@@ -172,6 +172,36 @@ import ViyProtocol
         #expect(t.home.state("a").state == .failed && t.home.list().first { $0.name == "a" }?.savedAt != nil)
     }
 
+    /// The way out of "one at a time": a copy that boots does not need what the state needs.
+    @Test(arguments: [false, true]) func aCopyThatBootsRunsBesideTheOthers(new: Bool) throws {
+        let a = try t.add(.vms, "a", model: new ? v2Model : MachineIdentity.v1Model()); try Data().write(to: a.savedState)
+        var b = try t.home.clone("a", to: "b"), alone = try t.home.clone("a", to: "alone", state: false)
+        let sameECID = try t.home.clone("a", to: "c", identity: .keep, state: false)
+        #expect(t.home.runningTwin("b") == nil)
+        let first = try t.home.lockForRunning(a); defer { first.release() }
+        #expect(t.home.runningTwin("b") == "a" && t.home.runningTwin("alone") == nil)
+        #expect { _ = try t.home.lockForRunning(b) } throws: {
+            guard let e = $0 as? ViyError else { return false }
+            return e.code == .identityInUse && e.message.contains("\"a\" is running") && e.message.contains("one at a time") && e.hint?.contains("viy stop a") == true && e.hint?.contains("viy start b --fresh") == true && e.hint?.contains("UDID") == new
+        }
+        let second = try t.home.lockForRunning(b, fresh: true); defer { second.release() }
+        let before = b.config
+        #expect(t.home.takeOwnIdentity(&b) && b.config.macAddress != before.macAddress && (b.config.machineIdentifier != before.machineIdentifier) == new)
+        // Not written yet: until macOS runs, the state may still be needed.
+        #expect(try t.home.open(.vms, "b").config == before)
+        #expect(!t.home.takeOwnIdentity(&alone))
+        // An ECID that somebody kept on purpose is no matter of a state.
+        if new { #expect(code { _ = try t.home.lockForRunning(sameECID, fresh: true) } == .identityInUse) }
+    }
+
+    /// Most disks of a Mac don't tell capital letters from small ones.
+    @Test func aVMIsNotItsOwnTwin() throws {
+        _ = try t.add(.vms, "work")
+        guard var b = try? t.home.open(.vms, "Work") else { return }
+        let lock = try t.home.lockForRunning(b, fresh: true); defer { lock.release() }
+        #expect(!t.home.takeOwnIdentity(&b))
+    }
+
     @Test func copiesOfOneStateDoNotRunTogether() throws {
         let a = try t.add(.vms, "a"); try Data().write(to: a.savedState)
         let b = try t.home.clone("a", to: "b"), c = try t.home.clone("a", to: "c", state: false)

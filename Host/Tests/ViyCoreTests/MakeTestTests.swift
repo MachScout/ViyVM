@@ -153,6 +153,13 @@ private let click = InputAction.click(x: 10, y: 10)
         #expect(w.lines().last == #"#expect(try await vm.run("make install", asRoot: true, timeout: 60).status == 0)"#)
     }
 
+    @Test func aBuildOfXcodeIsOnlyMentioned() {
+        var w = Work()
+        w.did("vm.exec", ExecRequest(shell: DebugRun.ending("My.app", in: "My-1"), timeout: 30), result: ExecResult(status: 0, output: "", errors: ""))
+        w.did("vm.exec_secret", ExecRequest(command: ["TOKEN=…", "/x/My"], background: true, secret: true), result: CommandState(id: "c1-k7mq", running: true, seconds: 0))
+        #expect(w.steps.count == 1 && w.steps[0].act == nil && w.steps[0].note?.contains("TOKEN=… /x/My") == true)
+    }
+
     @Test func whatAPersonHasToLookAtHasAComment() {
         var w = Work()
         w.input(click)
@@ -308,7 +315,7 @@ private func answers(_ all: [String: (JSONValue) throws -> any Encodable]) -> Ex
             .init(.credential(account: "mail", field: "username", into: place("TextField", id: "user"), submit: false)), .init(.credential(account: "mail", field: "code", into: nil, submit: true)),
             .init(.keys(["cmd+s", "return"])), .init(.chooseFile("~/b.txt"), within: 20), .init(nil, note: "A person worked in the VM here."),
             .init(.expect(.element(place("Button", name: "Send"), .focused)), onlyWaits: true), .init(.network(after)), .init(.conditions(ConditionChange(region: "PL", restart: true))),
-            .init(.conditions(ConditionChange(reset: true, appearance: .dark, accent: .pink, moreContrast: true, lessMotion: false, lessTransparency: true, textSize: .huge))),
+            .init(.conditions(ConditionChange(reset: true, appearance: .dark, accent: .pink, textCorrections: false, moreContrast: true, lessMotion: false, lessTransparency: true, textSize: .huge))),
             .init(.expect(.element(place("Window"), .exists))), .init(.expect(.element(place("CheckBox", id: "on"), .value(.int(1))))), .init(.expect(.element(place("StaticText", id: "sum"), .containing("12")))), .init(.expect(.element(place("Button", other, id: "x"), .gone))),
             .init(.expect(.window(app: "Mail", title: "Sent", id: nil, gone: false))), .init(.expect(.window(app: nil, title: "Error", id: "e", gone: true))), .init(.expect(.app("Mail", .active))), .init(.expect(.app("Clock", .running))),
             .init(.expect(.text("Done", in: Rect(x: 1, y: 2, width: 3, height: 4), gone: false))), .init(.expect(.text("Busy", in: nil, gone: true))), .init(.expect(.event(.windowOpened, app: "Mail", title: nil))), .init(.expect(.event(.menuClosed, app: nil, title: nil))),

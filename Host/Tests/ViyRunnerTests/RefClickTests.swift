@@ -23,7 +23,7 @@ import ViyProtocol
         return ElementList(elements: r.scope == .screen ? screen : r.scope == .menuBar ? menuBar : front)
     }
     func network(_ c: WaitCondition, since: String) throws -> WaitFound? { nil }
-    func texts(in region: Rect?) async throws -> [RecognizedText] { [] }
+    func texts(in region: Rect?, enough: @escaping @Sendable ([RecognizedText]) -> Bool) async throws -> [RecognizedText] { [] }
     func glance() async -> (cells: [UInt8], columns: Int)? { nil }
     func act(_ r: ElementActionRequest) async throws { acted += 1; await onAct() }
 }

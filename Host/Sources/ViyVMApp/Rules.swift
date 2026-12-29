@@ -70,7 +70,7 @@ struct RulesForm: View {
     @ViewBuilder private func named(_ p: Policy) -> some View {
         ForEach(p.accounts.sorted { $0.key < $1.key }, id: \.key) { name, d in
             HStack {
-                Picker(name, selection: Binding(get: { d }, set: { d in change { $0.accounts[name] = d; $0.forget { $0 == Grant(.accounts, name) } } })) { ForEach(Decision.allCases, id: \.self) { Text($0.words).tag($0) } }
+                Picker(name, selection: Binding(get: { d }, set: { d in change { $0.accounts[name] = d; $0.forget { $0.account == name } } })) { ForEach(Decision.allCases, id: \.self) { Text($0.words).tag($0) } }
                 remove(tr("Take %1 off the list", name)) { $0.accounts[name] = nil }
             }
         }

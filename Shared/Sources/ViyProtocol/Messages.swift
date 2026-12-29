@@ -31,6 +31,8 @@ public struct Capability: RawRepresentable, Codable, Hashable, Sendable {
     public static let pasteboard = Capability(rawValue: "pasteboard.v1")
     /// `exec.start` and `exec.look`: commands in the background.
     public static let background = Capability(rawValue: "exec.background.v1")
+    /// Full Disk Access of ViyGuestTools.app counts for commands and copies too.
+    public static let sharedAccess = Capability(rawValue: "exec.access.v1")
 }
 
 public struct Hello: Codable, Equatable, Sendable {
@@ -99,6 +101,7 @@ extension ViyError.Code {
     public static let vmInUse = Self(rawValue: "vm_in_use")
     public static let vmLimit = Self(rawValue: "vm_limit")
     public static let vmNotRunning = Self(rawValue: "vm_not_running")
+    public static let vmPaused = Self(rawValue: "vm_paused")
     public static let vmFailed = Self(rawValue: "vm_failed")
     public static let badVM = Self(rawValue: "bad_vm")
     public static let identityInUse = Self(rawValue: "identity_in_use")
@@ -109,6 +112,8 @@ extension ViyError.Code {
     /// The person at the Mac did not confirm.
     public static let userRefused = Self(rawValue: "user_refused")
     public static let notSecureField = Self(rawValue: "not_secure_field")
+    /// The account may not be typed into this application or page.
+    public static let wrongPlace = Self(rawValue: "wrong_place")
     public static let noEditableField = Self(rawValue: "no_editable_field")
     public static let staleRef = Self(rawValue: "stale_ref")
     public static let actionUnsupported = Self(rawValue: "action_unsupported")

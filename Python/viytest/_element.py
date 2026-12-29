@@ -395,7 +395,7 @@ class Element(Container):
     def type(self, text: str, *, append: bool = False, within: float = 10) -> None:
         """Clicks the field and types with the keyboard, in place of what is there; with ``append`` after it.
 
-        Only what the US keyboard has; for the rest there are ``paste`` and ``set``. When none of the text came, or only its end, it is typed
+        Only what the keyboard layout that is active in the VM has; for the rest there are ``paste`` and ``set``. When none of the text came, or only its end, it is typed
         once more, and the output of the tests says so.
         """
         field = self._focus(within)

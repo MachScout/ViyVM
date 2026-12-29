@@ -100,7 +100,7 @@ class TestInKyiv:
         …
 ```
 
-There are `language`, `region`, `time_zone`, `time`, `free_space`, `appearance`, `accent`, `more_contrast`, `less_motion`,
+There are `language`, `region`, `time_zone`, `time`, `free_space`, `appearance`, `accent`, `text_corrections`, `more_contrast`, `less_motion`,
 `less_transparency` and `text_size`. `language("uk", everywhere=True)` restarts macOS, so that Finder has it too. `vm.conditions.reset()` makes
 it again as `viytest.vm(…)` did, and `vm.conditions.current()` tells how it is now; what could not be read is `None`, and `unknown` says why.
 For one application there is `vm.launch("com.example.app", language="uk", region="UA")`, which changes nothing else. What each one does in
@@ -185,8 +185,9 @@ Reports show the screen, so they may show names of accounts. Values of accounts 
 - A plugin that ends slow tests also counts the time a test waits for its machine.
 - When a field took nothing of what `type` typed, or only its end, it is typed once more and the output says "the typed text was lost"; if
   that comes often in one place, look at the application.
-- macOS may correct what is typed, for example the first letter in TextEdit. `type` knows the US keyboard; for other letters there are `paste`
-  and `set`.
+- macOS may [correct what is typed](conditions.md#corrections-of-typed-text), for example the first letter in TextEdit. The condition
+  `text_corrections(False)` stops that. `type` has the characters of the keyboard layout that is active in the VM; for others there are
+  `paste` and `set`.
 
 | Variable | |
 |---|---|

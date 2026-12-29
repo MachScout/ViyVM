@@ -9,8 +9,23 @@ import ViyProtocol
     @Test func whatIsNotSetIsAllowed() {
         let p = Policy()
         #expect(p.isEmpty && p.preset == .open)
-        for k in PolicyKind.allCases { #expect(p.decision(k) == .allow) }
+        // A build runs programs on this Mac, so it is the one that has to be allowed.
+        for k in PolicyKind.allCases { #expect(p.decision(k) == (k == .builds ? .ask : .allow)) }
         #expect(made { $0[.input] = .ask; $0[.input] = .allow }.isEmpty)
+    }
+
+    @Test func buildsAreAskedAboutOneProject() throws {
+        let place = try HostPath("/private/tmp"), n = Need(.builds, file: FileUse("/tmp", writes: false))
+        // Whatever is said about files.
+        for p in [Policy(), Policy(.careful), made { $0.folders = ["/private/tmp"] }] { #expect(try Judge(p).judge(n).verdict == .ask(Grant(.builds, place.path))) }
+        #expect(try Judge(made { $0.always = [Grant(.builds, "/private/tmp")] }).judge(n).verdict == .allow && Judge(made { $0.always = [Grant(.builds, "/private")] }).judge(n).verdict == .ask(Grant(.builds, place.path)))
+        #expect(try Judge(made { $0[.builds] = .allow }).judge(n).verdict == .allow && Judge(Policy(.looking)).judge(n).verdict == .deny)
+        let free = made { $0[.builds] = .allow }
+        // Said by the person, it is a rule of its own, and still the preset that it is.
+        let asked = made { $0.set(.builds, .ask) }
+        #expect(!asked.isEmpty && asked.preset == .open && !asked.isLooser(than: Policy()) && Policy().stricter(Policy()).isEmpty)
+        #expect(free.isLooser(than: Policy()) && !free.isEmpty && free.preset == nil && free.stricter(Policy())[.builds] == .ask)
+        #expect(try JSONDecoder().decode(Policy.self, from: JSONEncoder().encode(free)) == free)
     }
 
     @Test func rootIsNeverFreerThanCommands() {
@@ -252,9 +267,10 @@ import ViyProtocol
     private func kinds(_ m: String, _ p: [String: JSONValue] = [:]) -> [PolicyKind] { Sorting.needs(m, .object(p)).map(\.kind) }
 
     @Test func requestsFallUnderTheirRules() {
+        #expect(kinds("vm.pause") == [.power] && kinds("vm.resume") == [.power])
         #expect(kinds("vm.screenshot") == [] && kinds("vm.input") == [.input] && kinds("vm.exec", ["shell": .string("ls")]) == [.commands])
         // Whatever the method says, the request itself tells for whom it runs.
-        for m in ["vm.exec", "vm.exec_start", "vm.exec_root"] { #expect(kinds(m, ["root": .bool(true)]) == [.root]) }
+        for m in ["vm.exec", "vm.exec_start", "vm.exec_secret", "vm.exec_root"] { #expect(kinds(m, ["root": .bool(true)]) == [.root]) }
         #expect(kinds("vm.exec_look", ["id": .string("c1")]) == [] && kinds("vm.exec_look", ["id": .string("c1"), "stop": .bool(true)]) == [.commands])
         #expect(kinds("vm.record_start") == [] && kinds("vm.record_start", ["path": .string("/x")]) == [.files])
         #expect(kinds("vm.net_capture_start", ["path": .string("/x")]) == [.network, .files] && kinds("vm.update_tools", ["path": .string("/x")]) == [.system, .files])

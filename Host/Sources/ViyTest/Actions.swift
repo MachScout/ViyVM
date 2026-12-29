@@ -28,7 +28,7 @@ extension Element {
     }
 
     /// Clicks the field and types with the keyboard, in place of what is there; with `append` after it.
-    /// Only what the US keyboard has; for the rest there are `paste` and `set`.
+    /// Only what the keyboard layout that is active in the VM has; for the rest there are `paste` and `set`.
     /// When none of the text came, or only its end, it is typed once more, and the output of the tests says so.
     public func type(_ text: String, append: Bool = false, within: Double = 10, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         try await located(sourceLocation) {

@@ -14,14 +14,17 @@ enum ConditionMethods: MethodFile {
         }
         let change: ConditionChange = try request.params.decode()
         try change.check()
+        try need(host.guest.parts[.root]?.hello, for: change)
         return Reply(try JSONValue(encoding: await set(change, host)))
     }
 
     /// Older tools would only say that they don't know the method.
-    static func need(_ hello: Hello?) throws {
+    static func need(_ hello: Hello?, for change: ConditionChange = .init()) throws {
         guard let hello else { throw GuestConnection.gone }
-        guard !hello.capabilities.contains(.conditions) else { return }
-        throw ViyError(.toolsOutdated, "The guest tools of this VM (\(hello.version)) don't know conditions.", hint: "Update them: viy tools update <vm>")
+        func old(_ what: String) -> ViyError { ViyError(.toolsOutdated, "The guest tools of this VM (\(hello.version)) don't know \(what).", hint: "Update them: viy tools update <vm>") }
+        guard hello.capabilities.contains(.conditions) else { throw old("conditions") }
+        // They would leave it out without a word.
+        if change.textCorrections != nil, !hello.capabilities.contains(.textCorrections) { throw old("text corrections") }
     }
 
     @MainActor private static func set(_ change: ConditionChange, _ host: VMHost) async throws -> ConditionResult {

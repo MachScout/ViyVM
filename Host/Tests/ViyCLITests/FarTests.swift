@@ -69,13 +69,13 @@ private func code(_ body: () throws -> Void) -> ViyError.Code? { do { try body()
         #expect(FarCommands.there.subtracting(all).isEmpty && FarCommands.here.subtracting(all).isEmpty && FarCommands.looking.isSubset(of: FarCommands.there))
     }
 
-    @Test(arguments: [["create", "a"], ["credentials", "list"], ["image", "list"], ["image", "pull", "r.lan/a:1"], ["registry", "logout", "r.lan"], ["policy"], ["config", "a"], ["start", "a", "--first-boot-account", "/f"], ["start", "a", "--disk", "x.img"], ["tools", "update", "a", "--package", "/p"]])
+    @Test(arguments: [["create", "a"], ["credentials", "list"], ["image", "list"], ["image", "pull", "r.lan/a:1"], ["registry", "logout", "r.lan"], ["policy"], ["config", "a"], ["start", "a", "--first-boot-account", "/f"], ["start", "a", "--disk", "x.img"], ["start", "a", "--share", "x:here"], ["start", "a", "--share", "/x"], ["tools", "update", "a", "--package", "/p"]])
     func whatStaysHereIsRefused(words: [String]) throws {
         guard let command = try? Viy.parseAsRoot(words) else { return }
         #expect(code { try FarCommands.check(command, words[0], Mac(name: "studio", host: "h")) } == .badRequest)
     }
 
-    @Test(arguments: [["list"], ["start", "a", "--wait"], ["start", "a", "--disk", "/x.img"], ["copy", "a", "vm:b"], ["screenshot", "a", "b.png"], ["journal"], ["tools", "update", "a"]])
+    @Test(arguments: [["list"], ["start", "a", "--wait"], ["start", "a", "--disk", "/x.img"], ["start", "a", "--share", "x:/y:rw", "--share", "z:~/y"], ["ip", "a"], ["copy", "a", "vm:b"], ["screenshot", "a", "b.png"], ["journal"], ["tools", "update", "a"]])
     func theOthersMayGo(words: [String]) throws { try FarCommands.check(Viy.parseAsRoot(words), words[0], Mac(name: "studio", host: "h")) }
 }
 

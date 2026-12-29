@@ -16,6 +16,7 @@ struct ConditionsCommand: ParsableCommand {
           viy conditions vm --time "2027-03-28 01:59:50"
           viy conditions vm --time +30d
           viy conditions vm --free-space 500MB --appearance dark
+          viy conditions vm --no-text-corrections
           viy conditions vm --reset
         --reset takes back everything that is not named with it, to what it was before the first change.
         Conditions stay over a restart and in copies of the VM until they are taken back.
@@ -31,6 +32,7 @@ struct ConditionsCommand: ParsableCommand {
     @Option(help: "Leave so much of the disk free, like 500MB.") var freeSpace: String?
     @Option(help: "By auto it changes with the time of the day.") var appearance: Appearance?
     @Option(help: "Accent color.") var accent: AccentColor?
+    @Flag(inversion: .prefixedNo, help: "Whether macOS corrects typed text: capitals, spelling, quotes. For applications that start from then on.") var textCorrections: Bool?
     @Flag(inversion: .prefixedNo, help: "Increase contrast.") var moreContrast: Bool?
     @Flag(inversion: .prefixedNo, help: "Reduce motion.") var lessMotion: Bool?
     @Flag(inversion: .prefixedNo, help: "Reduce transparency.") var lessTransparency: Bool?
@@ -40,7 +42,7 @@ struct ConditionsCommand: ParsableCommand {
 
     func change() throws -> ConditionChange {
         let c = ConditionChange(reset: reset ? true : nil, language: language, region: region, timeZone: timeZone, time: time, freeSpace: try freeSpace.map(ByteSize.init(parsing:)), appearance: appearance,
-                                accent: accent, moreContrast: moreContrast, lessMotion: lessMotion, lessTransparency: lessTransparency, textSize: textSize, restart: restart ? true : nil)
+                                accent: accent, textCorrections: textCorrections, moreContrast: moreContrast, lessMotion: lessMotion, lessTransparency: lessTransparency, textSize: textSize, restart: restart ? true : nil)
         try c.check()
         return c
     }

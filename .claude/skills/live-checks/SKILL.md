@@ -35,9 +35,12 @@ build/viy-e2e <scenario> <image>
 | Commands, files, pasting | `commands`, `work` |
 | Window, control by a person, recording | `window`, `screen` |
 | Accounts | `credentials`; `no-tools` for a VM without guest tools |
+| Pausing a VM; macOS Recovery and shutting down | `paused`, `recovery`. `paused` also saves a VM, so the screen of the Mac has to be unlocked |
 | Start and end of a VM, its lock | `lost-disk`. It takes away a disk image of its own, not the disk with your VMs |
 | `viy grant` | `permissions`; LuLu for its extension and filter from `VIY_LULU=<path of LuLu.app>` |
+| Commands and copies that macOS asks about or refuses, Full Disk Access of the guest tools | `consent`, on macOS 13, 14 and the newest: each asks another way |
 | Network | `network`, `address` (needs both places) |
+| `viy ip`, a shared folder for one run | `one-run` |
 | Saved state | `saved`, `address`. The screen of the Mac has to be unlocked |
 | Journal | `journal` |
 | Rules for agents | `policy`. The Mac needs a session with a screen: questions come up in a window |
@@ -49,6 +52,7 @@ build/viy-e2e <scenario> <image>
 | Tests from the work of an agent | `make-test`, also after changes of the journal or of `ViyTest` |
 | Time and tokens | `usage` |
 | VMs on other Macs | `macs <image>` with a debug build, where this Mac plays both; `VIY_MAC=<name> viy-e2e macs <image over there>` for a real one. macOS asks at the screen whether ViyVM may read an external disk; behind a locked screen give the second home a folder on the startup disk, `VIY_FAR_HOME=<folder>`, and room for a copy of the image |
+| `viy debug` | `debug`. Needs Xcode; it builds a small project of its own |
 | `viy doctor` | `doctor` |
 | Image builder | a whole build of the oldest and the newest macOS |
 | `ViyTest` | `VIY_APP=$PWD/build/ViyVM.app VIY_TEST_IMAGE=<image> swift test --package-path Examples`, and `Examples/LuLu`. For updates of applications `Examples/build-probe.sh --releases` first |
