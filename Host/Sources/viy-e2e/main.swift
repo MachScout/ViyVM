@@ -114,6 +114,8 @@ func smoke(_ home: Home, _ image: String, _ n: Int) throws {
 func inputs(_ home: Home, _ image: String) throws {
     try withVM(LiveVM(home: home, image: image, name: LiveVM.name("input", image))) { vm in
         try vm.start(); try vm.waitDesktop(); try vm.open("Terminal")
+        // A shell that is only just starting loses keys: once in 19 new windows on 27.3.1, never in 25 lines after its prompt was there.
+        _ = try vm.until("a shell that takes keys", 40) { (try? vm.shell("true", 5)) == true ? true : nil }
         let symbols = "`~!@#$%^&*()-_=+[]{}|;:,.<>/?"
         guard try vm.shell("[ '\(symbols)' = \"$(printf '\\140\\176\\041\\100\\043\\044\\045\\136\\046\\052\\050\\051\\055\\137\\075\\053\\133\\135\\173\\175\\174\\073\\072\\054\\056\\074\\076\\057\\077')\" ]")
         else { throw Failure("symbols arrived wrong") }

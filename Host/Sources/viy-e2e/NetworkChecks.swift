@@ -18,7 +18,16 @@ func networkChecks(_ home: Home, _ image: String) throws {
         func log(_ host: String, _ kind: NetworkLogRequest.Kind) throws -> NetworkLogPage { try ask("vm.net_log", NetworkLogRequest(kind: kind, host: host)) }
         /// Never asked before, so nothing remembers an answer.
         func fresh() -> String { "t\(Int.random(in: 100_000...999_999)).viy-check.com" }
-        let big = "https://speed.cloudflare.com/__down?bytes=60000000"
+        /// 60 MB of a file that Apple gives everybody. A server made for measuring gave this Mac itself 81, 41, 15 and 0 MB/s one after another.
+        /// One slow answer of the internet says nothing about the relay, so it is the best of two, and only whole ones count.
+        func speed() throws -> Double {
+            let file = "https://updates.cdn-apple.com/2023FallFCS/fullrestores/042-55833/C0830847-A2F8-458F-B680-967991820931/UniversalMac_13.6_22G120_Restore.ipsw"
+            return try (0..<2).map { _ in
+                let r = try curl(file, "-r 0-59999999")
+                guard r.exit == 0, r.code == 206 else { throw Failure("the file for the speed did not come: curl \(r.exit), HTTP \(r.code), \(Int(r.speed / 1e6)) MB/s") }
+                return r.speed
+            }.max()!
+        }
 
         // Without the option nothing is different.
         try vm.start(waitForGuest: true)
@@ -27,7 +36,7 @@ func networkChecks(_ home: Home, _ image: String) throws {
         // With and without control macOS 13 sometimes has no address yet when its user is there.
         func online() throws { _ = try vm.until("network", 15) { try curl("https://www.apple.com").code == 200 ? true : nil } }
         try online(); try need(vm.status().network == nil, "the usual network works")
-        let plain = try curl(big).speed
+        let plain = try speed()
         try vm.stop()
 
         try vm.start(waitForGuest: true, network: true)
@@ -37,7 +46,7 @@ func networkChecks(_ home: Home, _ image: String) throws {
         let c = try vm.until("the end of the connection", 5) { try log("www.apple.com", .connections).connections.last { $0.state == .closed && $0.app?.name == "curl" } }
         try need(c.host == "www.apple.com" && c.received > 1000, "the log: \(c.line)")
         try need(log("www.apple.com", .lookups).lookups.contains { $0.result == "ok" && !$0.answers.isEmpty }, "the question to DNS is in the log")
-        let relayed = try curl(big).speed
+        let relayed = try speed()
         try need(relayed > plain * 0.5, String(format: "speed: %.0f MB/s with the relay, %.0f without", relayed / 1e6, plain / 1e6))
 
         // An application of Apple's newer network code, and waiting for its connection.

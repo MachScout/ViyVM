@@ -96,4 +96,4 @@ public final class VMClient: @unchecked Sendable {
     }
 }
 
-public let viyVersion = "0.1.0"
+public let viyVersion = "0.1.1"

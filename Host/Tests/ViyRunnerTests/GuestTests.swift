@@ -325,6 +325,23 @@ func socketPair() -> (FrameSocket, FrameSocket) {
         #expect(await eventually { hub.parts[.root]?.proven == true })
     }
 
+    /// Any program in the VM can make the hub dial. If macOS never told how that ended, the part itself would get no link any more.
+    @Test func aDialWithoutAnAnswerDoesNotHoldUpTheNextOne() async throws {
+        let hub = GuestHub(log: log, dialTimeout: 0.1)
+        var dials: [(FrameSocket?) -> Void] = []
+        hub.dial { _, done in dials.append { done($0) } }
+        _ = try connect(hub, Self.today(.session, port: 700))
+        #expect(await eventually { dials.count == 1 })
+        _ = try connect(hub, Self.today(.session, port: 701))
+        #expect(await eventually { dials.count == 2 })
+        let (host, guest) = socketPair(); Self.door(guest); dials[1](host)
+        #expect(await eventually { hub.parts[.session]?.proven == true })
+        // The first one answers after all: too late, and it changes nothing.
+        let (late, other) = socketPair(); dials[0](late)
+        #expect(try other.receiveMessage() == nil)
+        #expect(hub.parts[.session]?.hello.version == "real" && dials.count == 2)
+    }
+
     @Test(arguments: [(Int32(0), true), (1, false)]) func theNetworkIsWaitedForInTheGuest(_ status: Int32, _ there: Bool) async throws {
         let hub = GuestHub(log: log)
         // The part that can do it calls in later than the question comes.

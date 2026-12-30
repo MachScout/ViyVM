@@ -2,7 +2,30 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0 anything may change between minor versions.
 
-## Unreleased
+## 0.1.1 — 2026-12-30
+
+Update if you built images or machines with 0.1.0: it wrote the password of the VM's user into a file on your Mac. The rest comes from using
+ViyVM in earnest for testing.
+
+- **Passwords in journals:** 0.1.0 wrote the password of a VM's user into the journal whenever it typed it itself, in `viy image build` and
+  `viy create --auto`. Now such values are marked and never written down, whatever their length, and errors and the log of a build don't
+  have them either. Journals of builds with 0.1.0 still have the password for up to 30 days. To be rid of it, delete the files with `-build-` in
+  their name in the folder `journal`, and change the password if you use it elsewhere.
+
+### Highlights
+
+- **[macOS Recovery](docs/guide/command-line.md#macos-recovery)** with `viy start --recovery`, and **[pausing](docs/guide/command-line.md#pausing)**
+  with `viy pause` and `viy resume`.
+- **[Builds from Xcode](docs/guide/xcode.md)** in a VM, with their output, exit code, and crash with file and line.
+- **[Accounts](docs/guide/accounts.md#where-an-account-may-go)** that go only to the applications and sites that you name, and with Touch ID each
+  time if you like.
+- **[Imports](docs/guide/images.md#importing-a-vm)** from Tart and VirtualBuddy leave the original as it was, keep the hardware and can install
+  the guest tools.
+- **For scripts:** [the address of a VM](docs/guide/network.md#the-address-of-a-vm) and
+  [a folder for one run](docs/guide/command-line.md#a-folder-for-one-run).
+- **Typing** follows the keyboard layout of the VM, and [macOS can be told to leave typed text alone](docs/guide/conditions.md#corrections-of-typed-text).
+
+### Changes
 
 - The documents say clearly what goes where: the application, `viy` and the MCP server on your own Mac, a personal one too, once
   [rules](docs/guide/policy.md) are set; the guest tools only into a VM. The advice in the notes of 0.1.0 not to connect agents on a
@@ -43,10 +66,6 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 anything m
   right. [Pausing](docs/guide/command-line.md#pausing)
 - `viy stop` answers the question that Setup Assistant asks about a shutdown, and asks again when macOS was still starting and did not hear it.
   Before, it gave up after 45 seconds. [Shutting down](docs/guide/command-line.md#shutting-down)
-- **Passwords in journals:** 0.1.0 wrote the password of a VM's user into the journal whenever it typed it itself, in `viy image build` and
-  `viy create --auto`. Now such values are marked and never written down, whatever their length, and errors and the log of a build don't
-  have them either. Journals of builds with 0.1.0 still have the password for up to 30 days. To be rid of it, delete the files with `-build-` in
-  their name in the folder `journal`, and change the password if you use it elsewhere.
 - **Import from VirtualBuddy keeps the hardware:** CPUs, memory, and the size of the screen with Retina. A disk that is not raw is refused with
   the way to convert it.
 - **`viy image import --install-tools`** installs the guest tools in the imported image, with `--accessibility` also their permission. Without
@@ -77,6 +96,23 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0 anything m
   refuses something without a question, a hint says so. `Ran` of `ViyTest` and `viytest` has both, as `asked` and `hint`.
 - `viy grant` works for Safari, which lies in two places for macOS and is one application.
 - The help of `viy grant` and `vm_permission` said that applications have to be in `/Applications`. They don't: Terminal works too.
+
+### Notes
+
+- Update the guest tools of your images and VMs too, with `viy tools update <vm>`: the keyboard layout, the text corrections, the questions of
+  macOS that hold up a command, and the clock after several pauses need those of this version. With those of 0.1.0 the rest works as before.
+- With rules for agents, answers *always* for accounts are asked again, because the earlier ones named no place.
+- Not tried on real things: Touch ID itself, a bundle written by VirtualBuddy (a rebuilt one was used), and the refusal of a VM that runs in
+  Tart (only a stand-in for its lock).
+- The number of characters of a password can be seen as dots on a screenshot. macOS shows notices about the guest tools in the background, and
+  they can't be hidden completely.
+- Known: in checks `ViyGuestTools` once stayed without a link for more than 20 seconds after it had been ended by force, on two VMs. The cause
+  is not known; it has not come again in 21 runs.
+- Known: right after its first start in a new VM Safari may give no answer for a second or two. `viy act` and `vm_element_action` with a ref then end
+  with "The application does not answer" and have done nothing: ask again, or name the element in `viy act` or in a click of `vm_input`, which
+  wait by themselves.
+- Known: on macOS 13.6 `viy system changes` may show `/private/var/root/Library/Preferences/memoryanalyticsd.plist`, which macOS makes by itself.
+- Of the known problems of 0.1.0 those with a saved VM of macOS 13.6 and with a picture that stands still remain.
 
 ## 0.1.0 — 2026-12-28
 

@@ -52,4 +52,5 @@ Written once, with the date of that day, and not updated afterwards: names and n
 | A picture that stands still | | [results](results/frozen-picture.md) |
 | CI: registry, runners, jobs | [design](design/2026-12-25-ci.md) | [registry](results/registry.md) |
 | Release 0.1.0 | | [what was checked](results/release-0.1.md) |
+| Release 0.1.1 | | [what was checked](results/release-0.1.1.md) |
 | Tests and more for agents | [plan](plans/2026-12-25-tests-and-agents.md) | [live checks](results/live-checks.md), [updates of an application](results/app-updates.md), [time and tokens](results/usage.md) |

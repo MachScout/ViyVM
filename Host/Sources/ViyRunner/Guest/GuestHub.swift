@@ -24,8 +24,10 @@ import ViyProtocol
     private let rules: Mutex<Rules>
     /// Parts that are being dialed, with the port of a call that came meanwhile: the guest may have given up waiting at the first one.
     private var dialing: [PeerRole: UInt32?] = [:]
+    /// Should macOS not tell how a dial has ended, it would hold up all later calls of its part.
+    private let dialTimeout: Double
 
-    init(log: EventLog, proven: Bool = false) { self.log = log; rules = Mutex(Rules(proven: proven)); super.init(); listener.delegate = self }
+    init(log: EventLog, proven: Bool = false, dialTimeout: Double = 3) { self.log = log; self.dialTimeout = dialTimeout; rules = Mutex(Rules(proven: proven)); super.init(); listener.delegate = self }
 
     func listen(on device: VZVirtioSocketDevice) {
         dial(with: { [weak device] port, done in
@@ -58,9 +60,21 @@ import ViyProtocol
         guard dialing[role] == nil else { dialing[role] = .some(port); return }
         guard let dialer else { return }
         dialing[role] = .some(nil)
+        var ended = false
         dialer(port) { [self] socket in
+            // One that comes too late is hung up: another may be on its way.
+            if ended { socket?.shutdown(); return }
+            ended = true
             guard let socket else { return settled(role, false) }
             serve(socket, wanted: role)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + dialTimeout) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !ended else { return }
+                ended = true
+                ViyRunner.log("no answer at port \(port) of the guest for its \(role.rawValue) part")
+                self.settled(role, false)
+            }
         }
     }
 
